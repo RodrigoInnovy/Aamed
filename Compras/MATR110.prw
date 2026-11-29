@@ -3743,26 +3743,28 @@ Return nRetMod
 
 /*/{Protheus.doc} R110SetFix
 Injeta a mensagem institucional fixa obrigatória da AAMED nas variáveis de
-observação (cObs01..cObs16) do relatório tradicional TReport (Modelo 1).
+observação (cObs01..cObs16) do relatório tradicional TReport (Modelo 1),
+sem cortar palavras ao meio e exibindo a frase completa.
 @type function
 @author Customizacao AAMED
 @since 16/11/2026
-@version 1.0
+@version 1.2
 @return nil
 /*/
 Static Function R110SetFix()
 
 	Local aLinFix := {}
+	Local nTotLin := 0
 	Local nIdx    := 0
 	Local nSlot   := 0
 	Local nLast   := 0
 	Local cVarObs := ""
 	Local cValObs := ""
 
-	aAdd(aLinFix, SubStr(cMsgFixAam, 1, 45))
-	aAdd(aLinFix, SubStr(cMsgFixAam, 46, 45))
-	aAdd(aLinFix, SubStr(cMsgFixAam, 91, 45))
-	aAdd(aLinFix, SubStr(cMsgFixAam, 136, 50))
+	nTotLin := MLCount(cMsgFixAam, 62)
+	For nIdx := 1 To nTotLin
+		aAdd(aLinFix, MemoLine(cMsgFixAam, 62, nIdx))
+	Next nIdx
 
 	For nIdx := 1 To 16
 		cVarObs := "cObs" + StrZero(nIdx, 2)
@@ -3772,14 +3774,14 @@ Static Function R110SetFix()
 		EndIf
 	Next nIdx
 
-	If nLast <= 4
+	If (nLast + Len(aLinFix)) <= 8
 		nSlot := nLast + 1
 	ElseIf nLast <= 8 .And. Empty(cObs09)
 		nSlot := 9
-	ElseIf nLast <= 12
+	ElseIf (nLast + Len(aLinFix)) <= 16
 		nSlot := nLast + 1
 	Else
-		nSlot := 13
+		nSlot := 16 - Len(aLinFix) + 1
 	EndIf
 
 	For nIdx := 1 To Len(aLinFix)
@@ -3790,7 +3792,6 @@ Static Function R110SetFix()
 	Next nIdx
 
 Return Nil
-
 /*/{Protheus.doc} R110ObsFix
 Imprime a mensagem institucional fixa obrigatória da AAMED no bloco de
 observações do relatório R3 (FinalPed e FinalAE).
