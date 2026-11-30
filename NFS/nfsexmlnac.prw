@@ -5,6 +5,7 @@
 Static oQryFltDoc 	:= NIL as object
 Static oQryIdTrib 	:= NIL as object
 static lMessageCfg  := nil as logical
+static lSigamatU    := NIL as logical
 
 //-----------------------------------------------------------------------
 /*/{Protheus.doc} nfseXmlNac
@@ -31,9 +32,8 @@ Função que monta o .XML Layout NFS-e Nacional de envio ao TSS.
 user function nfseXmlNac( cTipo, dDtEmiss, cSerie, cNota, cClieFor, cLoja, cMotCancela,aAIDF,cCodcanc,cAmbiente)
 
 Local cString     := '<?xml version="1.0" encoding="UTF-8"?>'
-Local dNfseNacIBS  := SuperGetMv('MV_RTC56',.f.,stod('20260101'))//CTOD("01/01/2026") DSERTSS1-31849
-
-//Private cCondPag  := "" // Condição de pagamento E4_COND
+Local dNfseNacIBS := SuperGetMv('MV_RTC56',.f.,stod('20260101'))//CTOD("01/01/2026") DSERTSS1-31849
+Local cNftipo     := SF2->F2_TIPO
 //Private nX        := 0
 //Private nW		:= 0
 //Private nZ		:= 0
@@ -74,8 +74,11 @@ Private lMvNFSEINSS:= SuperGetMV("MV_NFSEINS", .F., .F.) // Paramentro para busc
 Private lTssPref	 :=	GetNewPar("MV_TSSPREF",.F. ) // Se definido com .T. faz a busca das Dupl. utilizando Prefixo da SF2 na SE1 SE1.E1_NUM = %Exp:SF2->F2_DUPL% AND -- se nao definido o que vale é a analise feita no parametro MV_LJPREF 
 
 Private aObra		 := &(SuperGetMV("MV_XMLOBRA", ,"{,,,,,,,,,,,,,,}"))
-Private aImovel		 := &(SuperGetMV("MV_XMLIMOV", ,"{,,,,,,,,,,}"))
+// ----- via Kiro Nt 009 locação ----------------
+Private aImovel		 := &(SuperGetMV("MV_XMLIMOV", ,"{,,,,,,,,,,,,,,,,,,}")) // NT009 locacao 99.03: 11 posicoes legado + 12..19 locacao
 Private aImoveis     := {}
+// ----- via Kiro Nt 009 locação ----------------
+Private aLocImov     := {} // NT009 99.03: {pCopropriedade, vTotOper, vDescIncondTot, vDescCondTot}
 Private cLogradOb  := "" //Logradouro para Obra
 Private cCompleOb  := "" //Complemento para obra
 Private cNumeroOb  := "" // Numero para Obra
@@ -102,18 +105,28 @@ Private cCompleIm  := "" //Complemento para Imovel
 Private cBairroIm  := "" // Bairro para Imovel
 Private cCepIm     := "" // Cep para Imovel
 Private cCodMunIm  := "" // Cod do Municipio para Imovel
-Private cNomMunIm	 := "" // Nome do municipio para Imovel
-Private cUfIm		 := "" // UF para Imovel
+Private cNomMunIm  := "" // Nome do municipio para Imovel
+Private cUfIm	   := "" // UF para Imovel
 Private cCodPaisIm := "" // Codigo do Pais para Imovel
-Private cNatPCC	 := GetNewPar("MV_1DUPNAT","SA1->A1_NATUREZ") //-- Natureza considerada para retencao de PIS, COF, CSLL 
-Private cFntCtrb	 := ""
-Private cCondPag   := "" // Condição de pagamento E4_COND
-Private cObsDtc	 := "" // Observacao DTC TMS
-Private cCST_SFT	 := "" // Codigo CST para ISS (FT_CSTISS)
+// ----- via Kiro Nt 009 locação ----------------
+Private cPerCopIm  := "" // NT009 99.03 pCopropriedade
+Private cValTotpIm := "" // NT009 99.03 vTotOper
+Private cDecIncIm  := "" // NT009 99.03 vDescIncondTot
+Private cDecConIm  := "" // NT009 99.03 vDescCondTot
+Private cDtVncIm   := "" // NT009 99.03 dVencOrig
+Private cTpAjusIm  := "" // NT009 99.03 tpAjusteBCLocImoveis
+Private cDscAjusIm := "" // NT009 99.03 xTpAjusteBCLocImoveis
+Private cValAjusIm := "" // NT009 99.03 vAjusteBCLocImoveis
+Private cNatPCC	   := GetNewPar("MV_1DUPNAT","SA1->A1_NATUREZ") //-- Natureza considerada para retencao de PIS, COF, CSLL 
+Private cFntCtrb   := ""
+Private cObsDtc	   := "" // Observacao DTC TMS
+Private cCST_SFT   := "" // Codigo CST para ISS (FT_CSTISS)
 Private cOrigemSB1 := "" // Codigo Origem do Produto (B1_ORIGEM)
-Private cMsgSX5	 := ""
-Private cTribNac := ""
-    
+Private cMsgSX5	   := ""
+Private cTribNac   := ""
+Private cEntGov    := ""  // Entidade Governamental (AI0_ENTGOV)
+Private aChvRefNF   := {} //Array de chaves NFS-e referenciadas (1-99 ocorrencias conforme layout)   
+
 Private dDateCom 	:= Date()	
     
 Private nRetPis	    := 0
@@ -175,6 +188,7 @@ Private aAdi		:= {}
 Private aExp		:= {}
 Private aDeducao  := {} 
 Private aDeduz	:= {}
+Private aReeRepRes := {}
 Private aConstr	:= {}
 Private aInterm	:= {}
 Private aRetISS	:= {}
@@ -209,14 +223,18 @@ Private lMvDescInc	:= SuperGetMV("MV_NFSEDIN",,.F. )	// Habilita/Desabilita os D
 Private cCamSC5		:= SuperGetMV( "MV_NFSECOM",.F.,"" )// Parametro que aponta para o campo do SC5 com a data da competencia
 Private lMvIssxMun	:= SuperGetMV("MV_ISSXMUN",,.F. )	// Habilita/Desabilita Tratamento de ISS por Município, via rotina /FISA052
 Private lIntTur		:= SuperGetMV("MV_INTTUR",,.F.)
-Private lJescTur	:= SuperGetMV("MV_JESCJUR",, .F.) // Integração com módulo SIGAPFS
+Private lJEscJur	:= SuperGetMV("MV_JESCJUR",, .F.) // Integração com módulo SIGAPFS
 Private cNfsTRec	:= superGetMV("MV_NFSTREC",.F.,"" )
 Private cCpmUsr		:= GetMV("MV_CMPUSR")
+Private cTpOprGov   := Alltrim( GetNewPar("MV_TPOPER","") ) // Tipo Operação(MV_TPOPER) <tpoper> Grupo detalhado para IBS e CBS (Reforma Tributária).
+Private cTpOper     := ""
 Private cSigamat	:= ""
 Private cCidCob		:= ""
 Private cIDEnt		:= ""
 Private cCgc		:= ""
 Private cEstCob		:= ""
+Private cCamNXA     := "" //Adptando a regra do parametro "MV_NFSECOM" para atender a data de competencia da tabela NXA referente ao modulo SIGAPFS
+Private lDtComPFS   := .F.
 
 Private cTpCliente	:= ""
 Private cPaisPrest  := ""
@@ -237,6 +255,7 @@ Private oISSCfg    	as JsonObject
 Private lConfTrIss  := .T. // se iss é ou nao do configurador 
 
 Private cIdTribPiSCof	:= ""
+Private cDtnt009    := SuperGetMV("MV_DTNT009",,"20261201")  //dATA DE ENTRADA DO NT 009 EM PRODUÇÃO 
 
 DEFAULT cTipo   	:= PARAMIXB[1]
 DEFAULT dDtEmiss	:= PARAMIXB[2]
@@ -247,7 +266,13 @@ DEFAULT cLoja   	:= PARAMIXB[6]
 DEFAULT cMotCancela	:= PARAMIXB[7]
 DEFAULT aAIDF		:= PARAMIXB[8]
 DEFAULT cCodcanc	:= PARAMIXB[7]
-DEFAULT cAmbiente   	:= PARAMIXB[10]
+DEFAULT cAmbiente   := PARAMIXB[10]
+
+If len(cAmbiente)>1
+    cAmbiente := PARAMIXB[10]
+endif 
+
+lSigamatU := ( type( "oSigamatX" ) == "U" )
 
 //-----------------------------------------------------------------------------------
 	// - Verifica o conteudo do parametro MV_NFSECOM
@@ -255,7 +280,11 @@ DEFAULT cAmbiente   	:= PARAMIXB[10]
 If !Empty(cCamSC5) 
 	nxC := At(";",ALLTRIM(cCamSC5))
 	If nxC == 0
-		cCamSC5 := cCamSC5
+		If !lJEscJur // APENAS SC5 - LEGADO
+			cCamSC5 := cCamSC5
+		ElseIf lJEscJur // APENAS NXA - Integração com módulo SIGAPFS
+			cCamNXA := cCamSC5
+		EndIf
     endif
 EndIf
 
@@ -269,20 +298,18 @@ filtrarnf( cNota, cSerie, cClieFor, cLoja)
 //---------------------------------------------	
 if !Empty(aNota)
     if Len(aProd) > 0
-        cString += identNac( aNota, cAmbiente, cSigamat)
+        cString += identNac( aNota, cAmbiente, cSigamat, cNftipo)
         cString	+= substit( aNota )
         cString	+= prestNac()
         //cString	+= prestacao( cMunPrest, cDescMunP, aDest, cMunPSIAFI )
-        cString	+= tomadorNac( aDest, if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN ))
+        cString	+= tomadorNac( aDest, SigaMatNF( "M0_CODMUN" ) )
         cString	+= intermedNac( aInterm )
-        cString	+= servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDest, aPedido )
-        cString	+= valoresNac( aISSQN, aRetido, aTotal, aDest, if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN ),aLeiTrp,lRecIrrf,aProd )
+        cString	+= servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDest, aPedido,cNftipo )
+        cString	+= valoresNac( aISSQN, aRetido, aTotal, aDest, SigaMatNF( "M0_CODMUN" ),aLeiTrp,lRecIrrf,aProd,cNftipo, cAmbiente )
         //cString	+= faturas( aDupl )
-        //cString	+= pagtos( aDupl,cCondPag )
-        //cString	+= deducoes( aProd, aDeduz, aDeducao )
         //cString	+= infCompl( cMensCli, cMensFis, lNFeDesc, cDescrNFSe)
         If ( Date() >= dNfseNacIBS) 
-            cString	+= IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF3, aProd, aImoveis )
+            cString	+= IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF3, aProd, aImoveis, cNftipo )
         EndIf
         cString += '</infDPS>'
         cString += '</DPS>'
@@ -326,6 +353,12 @@ Local cNatPFS   := "" // Natureza da integração do módulo SIGAPFS x Financeiro
 Local cMotNif   := ""
 Local cTomador  := ""
 local lHasMsg	:= AliasIndic("CKA") .AND. AliasIndic("CJL")
+Local cAliasNXA := ""
+Local cChvCDD   := "" // Chave de busca na CDD
+Local cCddSerDed := "" 
+Local dCddDatEmi := CToD("")
+Local cCddModRef := "" 
+Local cCddChvNFe := "" 
 
 //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
 //³Preenchimento do Array de UF                                            ³
@@ -374,26 +407,44 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
     aadd(aNota,cTipo)
     aadd(aNota,SF2->F2_TIPO)
     aadd(aNota,"1")
-    If SF2->(FieldPos("F2_NFSUBST"))<>0 
-        aadd(aNota,IIF(Len(SF2->F2_DOC)==6 .And. !Empty(SF2->F2_NFSUBST),"000","")+SF2->F2_NFSUBST)
-    Endif
-    If SF2->(FieldPos("F2_SERSUBS"))<>0
-        aadd(aNota,SF2->F2_SERSUBS)
-    Endif
+    aadd(aNota,IIF(Len(SF2->F2_DOC)==6 .And. !Empty(SF2->F2_NFSUBST),"000","")+SF2->F2_NFSUBST)
+    aadd(aNota,SF2->F2_SERSUBS)
     aadd(aNota,AllTrim(SF2->F2_HORA) + ":" + SUBSTR(Time(), 7, 2))
+
+    aadd(aNota,"")
+    dbSelectArea("SE4")
+    dbSetOrder(1)			
+    If DbSeek(xFilial("SE4")+SF2->F2_COND)
+        aNota[10] :=  SE4->E4_DESCRI
+    EndIf
+    aadd(aNota,"")
+    If SF2->(FieldPos("F2_GOVOPER"))<>0
+        aNota[11] := SF2->F2_GOVOPER
+    Endif
+
+    aadd(aNota,"") // Tag <tpOper> Tipo de Operação com Entes Governamentais ou outros Serviços sobre bens imóveis - Grupo IBSCBS
 
     dbSelectArea("EXJ")
     dbSetOrder(1) //EXJ_FILIAL, EXJ_COD, EXJ_LOJA, R_E_C_N_O_, D_E_L_E_T_
     If DbSeek(xFilial("EXJ")+cClieFor+cLoja)
         cMotNif := EXJ_MOTNIF
     EndIf
-    
-    dbSelectArea("SE4")
-    dbSetOrder(1)			
-    If DbSeek(xFilial("SE4")+SF2->F2_COND)
-            aadd(aNota,SE4->E4_DESCRI)
-            cCondPag := SE4->E4_COND
+
+    //-----------------------------------------------------------------------------------
+	// - Complemento por Documento Fiscal -> Informações Complementares -> Documentos Fiscais -> Campo Chave NF-e(CDD_CHVNFE) - Tag <refNfse>
+	//-----------------------------------------------------------------------------------
+	DbSelectArea("CDD")
+	CDD->( DbSetOrder(1) ) //CDD_FILIAL + CDD_TPMOV + CDD_DOC + CDD_SERIE + CDD_CLIFOR + CDD_LOJA
+	cChvCDD := Xfilial("CDD") + "S" + cNota + cSerie + cClieFor + cLoja
+	IF DbSeek( cChvCDD ) 
+		While !CDD->(Eof()) .And. CDD->(CDD_FILIAL + CDD_TPMOV + CDD_DOC + CDD_SERIE + CDD_CLIFOR + CDD_LOJA) == cChvCDD
+			If !Empty( CDD->CDD_CHVNFE )
+				aAdd( aChvRefNF, AllTrim( CDD->CDD_CHVNFE ) )
+			EndIf
+			CDD->( DbSkip() )
+		EndDo
     EndIf
+    
     //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
     //³Posiciona cliente ou fornecedor                                         ³
     //ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ	
@@ -411,6 +462,8 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
             cCodCli := SF2->F2_CLIENTE
             cLojCli := SF2->F2_LOJA
         EndIf
+
+        cEntGov := BuscaEntGovSC5(cCodCli, cLojCli)
     
         dbSelectArea("SA1")
         dbSetOrder(1)
@@ -455,6 +508,7 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
         aadd(aDest,{cMotNif, "SA1"})	//29
         aadd(aDest,Alltrim(SF2->F2_TIPOCLI)) //30
         aadd(aDest,cTomador) //31 Campo: AI0_TOMADO - Possui Tomador? -> 1-Sim, 2-Não, em branco (Considera como SIM)
+        aadd(aDest,cEntGov)	//32 Campo AI0_ENTGOV
                     
         //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
         //³Posiciona Natureza                                                      ³
@@ -477,7 +531,7 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
             EndIf
             RestArea(aAreaAux)
         Else
-            If lJescTur .And. FindFunction("JurTitPFS") // Integração com módulo SIGAPFS //12.1.2510
+            If lJEscJur .And. FindFunction("JurTitPFS") // Integração com módulo SIGAPFS //12.1.2510
                 cTitPFS  := JurTitPFS(SF2->F2_DOC, SF2->F2_SERIE, @cNatPFS, SF2->F2_FILIAL)
                 cTitulo  := cTitPFS
                 cNatBusc := cNatPFS
@@ -903,8 +957,12 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
                 aadd(aInterm,(SC5->C5_CLIINT))
                 aadd(aInterm,(SC5->C5_CGCINT))
                 aadd(aInterm,(SC5->C5_IMINT))
-                
             EndIf
+                
+            // Tipo Operação(MV_TPOPER) <tpoper> Grupo detalhado para IBS e CBS (Reforma Tributária). Documentação Técnica: https://tdn.totvs.com/pages/viewpage.action?pageId=1075514999
+            If ( !Empty(cTpOprGov) .And. SC5->(FieldPos(cTpOprGov)) > 0 .And. !Empty(&("SC5->"+cTpOprGov)) )
+                aNota[12] := Alltrim( &("SC5->"+cTpOprGov) )
+            Endif
         EndIf
     EndIf
 
@@ -968,9 +1026,11 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
     If(!Empty(cNumCIBOb),aadd(aConstr,(cNumCIBOb)),aadd(aConstr,"") ) // Numero CIB para Obra
 
 
-    If Len(aImovel) < 11
-        For nX := 1 To 11
-            If Len(aImovel) < 11
+    // ----- via Kiro Nt 009 locação ----------------
+    // NT009 99.03: MV_XMLIMOV passou de 11 para 19 posicoes (12..19 = locacao de imovel)
+    If Len(aImovel) < 19
+        For nX := 1 To 19
+            If Len(aImovel) < 19
                 aadd(aImovel,"")							
             EndIf
         Next nX
@@ -988,6 +1048,16 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
         cCodPaisIm := AllTrim(If(!Empty(aImovel[09]) .And. SC5->(FieldPos(aImovel[09])) > 0 , SC5->&(aImovel[09]),"")) // Codigo do Pais para Imovel
         cInscImob  := AllTrim(If(!Empty(aImovel[10]) .And. SC5->(FieldPos(aImovel[10])) > 0 , SC5->&(aImovel[10]),"")) // Inscrição imobiliária fiscal 
         cNumCIBIm  := AllTrim(If(!Empty(aImovel[11]) .And. SC5->(FieldPos(aImovel[11])) > 0 , SC5->&(aImovel[11]),"")) // Numero CIB para Imovel
+        // ----- via Kiro Nt 009 locação ----------------
+        // NT009 99.03: posicoes 12..19 do MV_XMLIMOV (gLocacao + gAjusteBCLocImoveis) lidas do SC5
+        cPerCopIm  := AllTrim(If(!Empty(aImovel[12]) .And. SC5->(FieldPos(aImovel[12])) > 0 , cValToChar(SC5->&(aImovel[12])),"")) // pCopropriedade
+        cValTotpIm := AllTrim(If(!Empty(aImovel[13]) .And. SC5->(FieldPos(aImovel[13])) > 0 , cValToChar(SC5->&(aImovel[13])),"")) // vTotOper
+        cDecIncIm  := AllTrim(If(!Empty(aImovel[14]) .And. SC5->(FieldPos(aImovel[14])) > 0 , cValToChar(SC5->&(aImovel[14])),"")) // vDescIncondTot
+        cDecConIm  := AllTrim(If(!Empty(aImovel[15]) .And. SC5->(FieldPos(aImovel[15])) > 0 , cValToChar(SC5->&(aImovel[15])),"")) // vDescCondTot
+        cDtVncIm   := AllTrim(If(!Empty(aImovel[16]) .And. SC5->(FieldPos(aImovel[16])) > 0 , cValToChar(SC5->&(aImovel[16])),"")) // dVencOrig
+        cTpAjusIm  := AllTrim(If(!Empty(aImovel[17]) .And. SC5->(FieldPos(aImovel[17])) > 0 , cValToChar(SC5->&(aImovel[17])),"")) // tpAjusteBCLocImoveis
+        cDscAjusIm := AllTrim(If(!Empty(aImovel[18]) .And. SC5->(FieldPos(aImovel[18])) > 0 , cValToChar(SC5->&(aImovel[18])),"")) // xTpAjusteBCLocImoveis
+        cValAjusIm := AllTrim(If(!Empty(aImovel[19]) .And. SC5->(FieldPos(aImovel[19])) > 0 , cValToChar(SC5->&(aImovel[19])),"")) // vAjusteBCLocImoveis
     EndIf
 
     If(!Empty(cLogradIm),aadd(aImoveis,(cLogradIm)),aadd(aImoveis,"") )     //Logradouro para Imovel
@@ -1001,13 +1071,24 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
     If(!Empty(cCodPaisIm),aadd(aImoveis,(cCodPaisIm)),aadd(aImoveis,"") )   // Codigo do Pais para Imovel
     If(!Empty(cInscImob),aadd(aImoveis,(cInscImob)),aadd(aImoveis,"") )     // Inscrição imobiliária fiscal 
     If(!Empty(cNumCIBIm),aadd(aImoveis,(cNumCIBIm)),aadd(aImoveis,"") )     // Numero CIB para Imovel
+    // ----- via Kiro Nt 009 locação ----------------
+    // NT009 99.03: posicoes 12..19 (gLocacao + gAjusteBCLocImoveis) mantidas sempre para preservar o indice posicional
+    aadd(aImoveis, cPerCopIm)  //12 pCopropriedade
+    aadd(aImoveis, cValTotpIm) //13 vTotOper
+    aadd(aImoveis, cDecIncIm)  //14 vDescIncondTot
+    aadd(aImoveis, cDecConIm)  //15 vDescCondTot
+    aadd(aImoveis, cDtVncIm)   //16 dVencOrig
+    aadd(aImoveis, cTpAjusIm)  //17 tpAjusteBCLocImoveis
+    aadd(aImoveis, cDscAjusIm) //18 xTpAjusteBCLocImoveis
+    aadd(aImoveis, cValAjusIm) //19 vAjusteBCLocImoveis
+    aLocImov := { Val(cPerCopIm), Val(cValTotpIm), Val(cDecIncIm), Val(cDecConIm) }
 
     
     SF4->(dbSetOrder(1))
     
-    cSigamat := if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN )
-    cCidCob	 := if( type( "oSigamatX" ) == "U",SM0->M0_CIDCOB,oSigamatX:M0_CIDCOB )
-    cIDEnt	 := if( type( "oSigamatX" ) == "U",SM0->M0_CIDENT,oSigamatX:M0_CIDENT )
+    cSigamat := SigaMatNF( "M0_CODMUN" )
+    cCidCob	 := SigaMatNF( "M0_CIDCOB" )
+    cIDEnt	 := SigaMatNF( "M0_CIDENT" )
 
     /*/ Configurador de Tributos
         Função TssTCInteg responsavel pela Integracao TSS com Configurador de Tributos, adequação para atender a
@@ -1181,7 +1262,7 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
         ElseIf lIntTur .AND. Empty( (cAliasSD2)->D2_PEDIDO )
             cMunPrest := SM0->M0_CODMUN
             cDescMunP := Alltrim(SM0->M0_CIDCOB)
-        ElseIf lJescTur // Integração com módulo SIGAPFS
+        ElseIf lJEscJur // Integração com módulo SIGAPFS
             If Upper(SF2->F2_ESTPRES) == "EX"
                 cMunPrest := "99999"
                 cDescMunP := "EXTERIOR"
@@ -1189,6 +1270,26 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
                 cMunPrest := SF2->F2_MUNPRES
                 cDescMunP := Alltrim(Posicione("CC2", 1, xFilial("CC2") + SF2->F2_ESTPRES + cMunPrest, "CC2_MUN"))
             EndIf
+
+			// Tratamento para notas com data de Competencia SIGAPFS // DT https://tdn.totvs.com/pages/viewpage.action?pageId=1101120729
+			If !Empty(cCamNXA)
+				If NXA->(FieldPos(cCamNXA)) > 0
+					cAliasNXA := GetNextAlias()
+					BeginSql Alias cAliasNXA
+						SELECT NXA_DTCOM
+						  FROM %Table:NXA% NXA
+						 WHERE NXA.NXA_FILIAL = %xFilial:NXA%
+						   AND NXA.NXA_DOC = %Exp:SF2->F2_DOC%
+						   AND NXA.NXA_SERIE = %Exp:SF2->F2_SERIE%
+						   AND %NOTDEL%
+					EndSql
+					
+					dDateCom  := SToD((cAliasNXA)->NXA_DTCOM)
+					lDtComPFS := .T.
+				Else
+					dDateCom := CToD("")
+				Endif
+			EndIf
         Else
             If lSC5 .And. SC5->(FieldPos("C5_MUNPRES")) > 0 .And. !Empty(SC5->C5_MUNPRES)
                 //Quando for preenchido os campos C5_ESTPRES e C5_MUNPRES concatena as informacoes
@@ -1240,13 +1341,14 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
             
             EndIf
             // Tratamento para notas com data de Competencia
-            If ! Empty(cCamSC5)
+            If !Empty(cCamSC5)
                 If Fieldpos(cCamSC5)>0
                     dDateCom := SC5->&(cCamSC5)
                 Else
                     dDateCom := CToD("")
                 Endif
             Endif
+
         EndIf
 
         dbSelectArea("SF4")
@@ -1319,8 +1421,8 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
         //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
         //³Verifica as notas vinculadas                                            ³
         //ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
-        cCgc 	:= if( type( "oSigamatX" ) == "U",SM0->M0_CGC,oSigamatX:M0_CGC )
-        cEstCob := if( type( "oSigamatX" ) == "U",SM0->M0_ESTCOB,oSigamatX:M0_ESTCOB )
+        cCgc 	:= SigaMatNF( "M0_CGC" )
+        cEstCob := SigaMatNF( "M0_ESTCOB" )
 
         If !Empty((cAliasSD2)->D2_NFORI) 
             If (cAliasSD2)->D2_TIPO $ "DBN"
@@ -1678,10 +1780,44 @@ If DbSeek(xFilial("SF2")+cNota+cSerie+cClieFor+cLoja)
                             SerieNfId("SC6",2,"C6_SERDED") ,;		            			 		            
                             SC6->C6_NFDED  ,;
                             SC6->C6_VLNFD  ,;
-                            SC6->C6_PCDED  ,;
-                            if ( SC6->C6_VLDED > 0  , SC6->C6_VLDED , ( SC6->C6_ABATISS + SC6->C6_ABATMAT ) ),;
+                            SC6->C6_PCDED  ,;       // Percentual % Dedução
+                            if ( SC6->C6_VLDED > 0  , SC6->C6_VLDED , ( SC6->C6_ABATISS + SC6->C6_ABATMAT ) ),; // Valor Dedução R$ 
                 })
         endif
+
+        //----------------------------------------------------------------------
+        // DSERTSS1-42756 - NT 004: documento de repasse do item para o grupo gReeRepRes
+        // (C6_*DED do item + complemento do documento referenciado na CDD)
+        //----------------------------------------------------------------------
+        If SC6->(FieldPos("C6_TPDEDUZ")) > 0 .And. !Empty(SC6->C6_TPDEDUZ)
+
+            cCddSerDed  := SerieNfId("SC6",2,"C6_SERDED")
+            dCddDatEmi  := CToD("")
+            cCddModRef  := ""
+            cCddChvNFe  := ""
+
+            dbSelectArea("CDD")
+            CDD->( DbSetOrder(1) ) //CDD_FILIAL+CDD_TPMOV+CDD_DOC+CDD_SERIE+CDD_CLIFOR+CDD_LOJA+CDD_DOCREF+CDD_SERREF+CDD_PARREF+CDD_LOJREF
+            If CDD->( DbSeek( Xfilial("CDD") + "S" + cNota + cSerie + cClieFor + cLoja + SC6->C6_NFDED + cCddSerDed + SC6->C6_FORDED + SC6->C6_LOJDED ) )
+                dCddDatEmi := CDD->CDD_DATEMI
+                cCddModRef := AllTrim(CDD->CDD_MODREF)
+                cCddChvNFe := AllTrim(CDD->CDD_CHVNFE)
+            EndIf
+            dbSelectArea("SC6") //- Restaura o alias ativo (demais leituras de SC6 seguem apos este bloco)
+
+            aadd(aReeRepRes,{	SC6->C6_MOTDED ,;		//1 - motivo (origem p/ conversao em tpReeRepRes)
+                                SC6->C6_FORDED ,;		//2 - fornecedor do documento
+                                SC6->C6_LOJDED ,;		//3 - loja do fornecedor
+                                SC6->C6_NFDED  ,;		//4 - numero do documento
+                                cCddSerDed ,;			//5 - serie do documento
+                                if ( SC6->C6_VLDED > 0 , SC6->C6_VLDED , ( SC6->C6_ABATISS + SC6->C6_ABATMAT ) ),; //6 - vlrReeRepRes
+                                SC6->C6_DATFAT ,;		//7 - dtEmiDoc
+                                SC6->C6_DATCPL ,;		//8 - dtCompDoc 
+                                dCddDatEmi ,;			//9 - CDD_DATEMI - data de emissao real do documento (preferencial sobre #7)
+                                cCddModRef ,;			//10 - CDD_MODREF - especie do documento referenciado
+                                cCddChvNFe ;			//11 - CDD_CHVNFE - chave de NF-e do documento referenciado, quando houver
+                                })
+        EndIf
 
         //----------------------------------------------------------------------
         // Tratamento realizado para buscar o CST do ISS no campo do Livro.
@@ -1849,7 +1985,7 @@ Função para montar a tag de identificação do XML no Layout NFS-e Nacional ao TSS
 @return	cString	Tag montada em forma de string.
 /*/
 //-----------------------------------------------------------------------
-static function identNac( aNota, cAmbiente , cLocEmi)
+static function identNac( aNota, cAmbiente , cLocEmi, cNftipo)
 
 	Local	cString		:= ""
     Local   cNamesPace  := "http://www.sped.fazenda.gov.br/nfse"
@@ -1858,9 +1994,12 @@ static function identNac( aNota, cAmbiente , cLocEmi)
     Local   cverAplic   := "TOTVS-TSS-3.00"
     Local   ctpEmit     := "1" //Emitente da DPS: 1 - Prestador; 2 - Tomador;3 - Intermediário;
     
-    Default cLocEmi     := if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN )
-    Default cAmbiente   := 2
-
+    Default cLocEmi     := SigaMatNF( "M0_CODMUN" )
+    Default cAmbiente   := '2'
+    
+    If (type("lUsanfHibrid")<>"U") .and. (lUsanfHibrid .and. cSernfHibrid == AllTrim(aNota[1]))
+		cVersaoNFSe := AllTrim(SuperGetMv('MV_HIBRVER',.F.,"")) // Verifica a versao do layout da nacional para nf hibrida
+	endif 
 	cString	:= '<DPS xmlns="'+cNamesPace+'" versao="'+cVersaoNFSe+'">'
     cString	+= '<infDPS xmlns="'+cNamesPace+'" Id="'+cIdDps+'">'
     cString	+= '<tpAmb>'+ cAmbiente +"</tpAmb>"
@@ -1871,11 +2010,45 @@ static function identNac( aNota, cAmbiente , cLocEmi)
 
     IF (dDateCom == Date() .Or. Empty(dDateCom))
         cString	+= '<dCompet>'+ subStr( dToS( aNota[3] ), 1, 4 ) + "-" + subStr( dToS( aNota[3] ), 5, 2 ) + "-" + subStr( Dtos( aNota[3] ), 7, 2 ) + "</dCompet>"
-    elseif ( !empty( cCamSC5 ) .and. SC5->( fieldpos( cCamSC5 ) ) > 0 )
+    elseif (!lDtComPFS .And. !empty( cCamSC5 ) .and. SC5->( fieldpos( cCamSC5 ) ) > 0 )
+        cString	+= '<dCompet>'+ subStr( dToS( dDateCom ), 1, 4 ) + "-" + subStr( dToS( dDateCom ), 5, 2 ) + "-" + subStr( Dtos( dDateCom ), 7, 2 ) + "</dCompet>"
+    Elseif (lDtComPFS .And. !empty(cCamNXA) .and. NXA->(FieldPos(cCamNXA) ) > 0)
         cString	+= '<dCompet>'+ subStr( dToS( dDateCom ), 1, 4 ) + "-" + subStr( dToS( dDateCom ), 5, 2 ) + "-" + subStr( Dtos( dDateCom ), 7, 2 ) + "</dCompet>"
     endif
 
     cString	+= '<tpEmit>'+ ctpEmit +"</tpEmit>"
+    //-------------------------------NT 009 --------------------------------- 
+    //Indicador da finalidade da emissão de NFS-e 0 - NFS-e regular 1 - NFS-e de crédito 2 - NFS-e de débit
+    //IF cNftipo == "5"  // nf credito
+    //    cString += "<finNFSe>1</finNFSe>"
+    //ELSEIF cNftipo == "6" // nf debito
+    //    cString += "<finNFSe>2</finNFSe>"
+    //ELSE  // NF REGULAR
+        iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
+            cString += "<finNFSe>0</finNFSe>"
+        endif 
+    //ENDIF 
+    //----------------------------------------------------------------------
+    /*F2_TPCOMPL = Indicador do tipo de NFS-e de Ajuste de Débito (indicado apenas quando finNFSe = 2)
+         01 - Transferência de créditos para Cooperativas 
+         02 - Anulação de Crédito por Saídas Imunes/Isentas 
+         03 - Débitos de notas fiscais não processadas na apuração 
+         04 - Multa e juros 
+         05 - Transferência de crédito na sucessão 
+         06 - Pagamento Antecipado*/
+    /*Indicador do tipo de NFS-e de Ajuste de Crédito (indicado apenas quando finNFSe = 1)
+     01 - Multa e juros 
+     05 - Transferência de crédito na sucessão*/
+    //---------------Trecho comentado pois ainda nao entra em funcionamento na NT009 
+    /*iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
+        cNfCompl := SF2->F2_TPCOMPL
+        IF cNftipo == "5" //NF DEBITO
+            cString += "<tpNFSeDebito>"+cNfCompl+"</tpNFSeDebito>"
+        ELSEIF cNftipo == "6" //NF CREDITO 
+            cString += "<tpNFSeCredito>"+cNfCompl+"</tpNFSeCredito>"
+        ENDIF 
+    endif */
+    //-------------------------------FIM NT 009 ---------------------------------
     cString	+= '<cLocEmi>'+ cLocEmi +"</cLocEmi>"	
 	
 return cString
@@ -2184,9 +2357,9 @@ Local cNatBusc := ""
 Default aDest   := {}
 Default cNatPCC := "SA1->A1_NATUREZ"
 
-				//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
-				//³Posiciona Natureza do pedido                                            ³
-				//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ				
+    //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+    //³Posiciona Natureza do pedido                                            ³
+    //ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ				
 	dbSelectArea("SC5")
 	SC5->( dbSetOrder(1) )
 
@@ -2289,7 +2462,7 @@ Local lMvtot	:= SuperGetMV("MV_NFSETOT",,.F.) // Parâmetro para somar o desconto
 
 If !cTipo $ "IP"
 	
-	If if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN ) == "3550308"
+	If SigaMatNF( "M0_CODMUN" ) == "3550308"
 		nTotal := nPrcVen * nQtde
 	Else
 		nTotal := nTotDoc
@@ -2518,7 +2691,7 @@ static function getValTotal( nValTotPed, nSD2_TOTAL )
 	//------------------------------------------------------
 	if( (valtype("nValTotPed") <> "U") .and. (valtype("nSD2_TOTAL") <> "U") )
 		if( (valtype(nValTotPed) == "N") .and. (valtype(nSD2_TOTAL) == "N") ) 
-			if( iif( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN ) $ "2927408" ) .or. (lMvtot  .and. lMvDescInc )
+			if( SigaMatNF( "M0_CODMUN" ) $ "2927408" ) .or. (lMvtot  .and. lMvDescInc )
 				lValSemDesc := .T.
 			endif
 		endif	
@@ -2702,9 +2875,9 @@ Função para pegar partes do DDD e Telefone de uma única String.
 static function getIdDps( aNota )
 	
 	Local cString     := ""
-    Local cCodMun     := if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN )
-    Local ntipoInsc   := if( type( "oSigamatX" ) == "U",SM0->M0_TPINSC,oSigamatX:M0_TPINSC )
-    Local cInscFed    := if( type( "oSigamatX" ) == "U",SM0->M0_CGC,oSigamatX:M0_CGC )
+    Local cCodMun     := SigaMatNF( "M0_CODMUN" )
+    Local ntipoInsc   := SigaMatNF( "M0_TPINSC" )
+    Local cInscFed    := SigaMatNF( "M0_CGC" )
     Local cSerieDps   := AllTrim( strZero( val( Alltrim(aNota[1]) ),5 ) )
     Local cNumDps     := AllTrim( strZero( val( Alltrim(aNota[2]) ),15 ) )
     
@@ -2771,16 +2944,10 @@ Função para montar a tag de prestador do XML de envio de NFS-e ao TSS.
 static function prestNac()
 	
 	Local	cString			:= ""
-    Local	cCpfCnpj		:= if( type( "oSigamatX" ) == "U",SM0->M0_CGC,oSigamatX:M0_CGC )
-    Local	cIM		        := IIF( lImNac ,if( type( "oSigamatX" ) == "U",SM0->M0_INSCM,oSigamatX:M0_INSCM ),"" )
-    //Local	cNome			:= if( type( "oSigamatX" ) == "U",SM0->M0_NOMECOM,oSigamatX:M0_NOMECOM )
-    //Local	cCodMun			:= if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN )
-    //Local	cCep			:= if( type( "oSigamatX" ) == "U",SM0->M0_CEPCOB,oSigamatX:M0_CEPCOB )
-    //Local	cEndereco		:= if( type( "oSigamatX" ) == "U",SM0->M0_ENDCOB,oSigamatX:M0_ENDCOB )
-    //Local	cCompLgr		:= if( type( "oSigamatX" ) == "U",SM0->M0_COMPCOB,oSigamatX:M0_COMPCOB )
-    //Local	cBairro			:= if( type( "oSigamatX" ) == "U",SM0->M0_BAIRCOB,oSigamatX:M0_BAIRCOB )
-    Local	cfone			:= if( type( "oSigamatX" ) == "U",SM0->M0_TEL,oSigamatX:M0_TEL )
-    Local   ntipoInsc       := if( type( "oSigamatX" ) == "U",SM0->M0_TPINSC,oSigamatX:M0_TPINSC )
+    Local	cCpfCnpj		:= SigaMatNF( "M0_CGC" )
+    Local	cIM		        := IIF( lImNac , SigaMatNF( "M0_INSCM" ) ,"" )
+    Local	cfone			:= SigaMatNF( "M0_TEL" )
+    Local   ntipoInsc       := SigaMatNF( "M0_TPINSC" )
     //Local	aEndereco		:= fisGetEnd( cEndereco )
     	
 	//Local	cMVINCECUL		:= allTrim( getMV( "MV_INCECUL",, "2" ) )
@@ -3053,7 +3220,7 @@ Função para montar a tag de serviços do XML de envio de NFS-e ao TSS.
 @return	cString		Tag montada em forma de string.
 /*/
 //-----------------------------------------------------------------------
-static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDest, aPedido )
+static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDest, aPedido,cNftipo )
 	
 	Local cString	    := ""
     Local cParmoeda     := ""
@@ -3061,6 +3228,9 @@ static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDe
     Local cTrib         := ""
     Local nValmoeda     := 0  
     Local cTpmoeda      := "220"
+	Local nMoedaPed     := 0
+    Local cMoedaIdx     := ""
+    Local cMvNfseMoe    := Alltrim(SuperGetMV("MV_NFSEMOE",,"0"))																					 
     Local lUsaSF3       := GetNewPar("MV_ENVSF3",.F.)
     Local lExterior     := .F.
     Local nItemPed      := 0
@@ -3074,11 +3244,15 @@ static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDe
     Default aDest       := {}
     Default aPedido     := {}
 
+    If len(cAmbiente)>1
+        cAmbiente := Substr(cAmbiente,1,1)
+    endif 
+
     cString += '<serv>'
     cString += '<locPrest>'
 
     lExterior   := (type("aDest[9]") <> "U" .and. aDest[9] == "EX")
-    cLocPrest   := prestacaoNac( cMunPrest, cDescMunP, aDest )
+    cLocPrest   := prestacaoNac( cMunPrest, cDescMunP, aDest,,cNftipo )
     
     If lExterior .and. !Empty(cLocPrest) .and. cLocPrest == "9999999"
         cString += '<cPaisPrestacao>'+ Tsspais(Alltrim(aDest[11])) +'</cPaisPrestacao>'
@@ -3107,6 +3281,10 @@ static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDe
             cString +='<cTribMun>'+ SubStr(cTrib,7,3) +'</cTribMun>'
         EndIf
     EndIf
+    iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
+        //Codigo NBS produção 
+        cString += IIf(!Empty(SB5->B5_NBS), "<cNBS>"+SB5->B5_NBS+"</cNBS>","")
+    Endif 
 
     If ( SC6->(FieldPos("C6_DESCRI")) > 0 .And. Len(aProd[1]) > 40 .And. !Empty(aProd[1][41]) ) .And. (!lNFeDesc .And. !GetNewPar("MV_NFESERV","1") == "1" .And. !Empty(cCpmUsr) )
         cString	+= '<xDescServ>'+ allTrim( aProd[1][41]) +'</xDescServ>'
@@ -3117,26 +3295,84 @@ static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDe
     EndIf
 
 	//------------------------------------------------------------------------------------------------
-    //Codigo NBS
-	cString += IIf(!Empty(SB5->B5_NBS), "<cNBS>"+SB5->B5_NBS+"</cNBS>","")
-
+    iF cAmbiente == "1" .and. dTos(date()) < cDtnt009// quando entra em produção NT 009
+        //Codigo NBS produção 
+        cString += IIf(!Empty(SB5->B5_NBS), "<cNBS>"+SB5->B5_NBS+"</cNBS>","")
+    Endif 
 
     cString += '</cServ>'
 
-    If lExterior
-        nValmoeda := xMoeda(aTotal[2],1,2) // converte valor do serviço em moeda forte 
-        //IIF(Empty(nValmoeda),nValmoeda := aTotal[2],'') // se a conversão para moeda forte der igual a ZERO é destacado o valor do serviço em moeda corrente
-        cParmoeda := Alltrim(Upper(SuperGetMV("MV_MOEDA2")))
-        if cParmoeda == "REAL"
-            cTpmoeda := "001"
-        endif
-        IIF(cParmoeda == "DOLAR", cTpmoeda := "220",'' )
-        IIF(cParmoeda == "EURO",  cTpmoeda := "978",'' )
-        IIF(cParmoeda == "IENE",  cTpmoeda := "470",'' )
+    // Vazio ou "0": comportamento legado (usa MV_MOEDA2)
+    // Preenchido com "1": busca moeda do pedido (SC5->C5_MOEDA)									
+	If Empty(cMvNfseMoe) .Or. cMvNfseMoe == "0"										   
 
-        cString += fcomExt(nValmoeda,cTpmoeda)
+        If lExterior
+            nValmoeda := xMoeda(aTotal[2],1,2)
+            cParmoeda := Alltrim(Upper(SuperGetMV("MV_MOEDA2",,"DOLAR")))
+
+            Do Case
+                Case cParmoeda == "REAL"
+                    cTpmoeda := "001"
+                Case cParmoeda == "DOLAR"
+                    cTpmoeda := "220"
+                Case cParmoeda == "EURO"
+                    cTpmoeda := "978"
+                Case cParmoeda == "IENE"
+                    cTpmoeda := "470"
+                Otherwise
+                    cTpmoeda := "220"
+            EndCase
+
+            cString += fcomExt(nValmoeda, cTpmoeda)
+        Endif
+
+    Else
+
+        If lExterior
+
+            // Verifica se SC5 esta posicionado e se o campo C5_MOEDA existe
+            If Select("SC5") > 0 .And. SC5->(FieldPos("C5_MOEDA")) > 0 .And. !Empty(SC5->C5_MOEDA)
+                nMoedaPed := SC5->C5_MOEDA
+            EndIf
+
+            If nMoedaPed > 0 .And. nMoedaPed <= 5
+                // Monta o nome do parametro: MV_MOEDA1, MV_MOEDA2, etc.
+                cMoedaIdx := "MV_MOEDA" + cValToChar(nMoedaPed)
+                cParmoeda := Alltrim(Upper(SuperGetMV(cMoedaIdx,," ")))
+            Else
+                // Fallback: comportamento anterior (MV_MOEDA2)
+                cParmoeda := Alltrim(Upper(SuperGetMV("MV_MOEDA2",,"DOLAR")))
+            EndIf
+
+            // Converte o valor para a moeda do pedido
+            If nMoedaPed > 0 .And. nMoedaPed <> 1
+                nValmoeda := xMoeda(aTotal[2], 1, nMoedaPed)
+            ElseIf nMoedaPed == 1
+                // Moeda corrente (Real) - nao precisa converter
+                nValmoeda := aTotal[2]
+            Else
+                nValmoeda := xMoeda(aTotal[2], 1, 2)
+            EndIf
+
+            // De-para: nome da moeda -> codigo ISO 4217
+            Do Case
+                Case cParmoeda == "REAL"
+                    cTpmoeda := "001"
+                Case cParmoeda == "DOLAR"
+                    cTpmoeda := "220"
+                Case cParmoeda == "EURO"
+                    cTpmoeda := "978"
+                Case cParmoeda == "IENE"
+                    cTpmoeda := "470"
+                Otherwise
+                    cTpmoeda := "220"
+            EndCase
+
+            cString += fcomExt(nValmoeda, cTpmoeda)
+        Endif
+
     Endif 
-
+	
     IF !EMPTY( aConstr )
         cString += construcaoNac( aConstr )
     ENDIF
@@ -3157,7 +3393,7 @@ static function servicosNac( aProd, cNatOper, lNFeDesc, cDiscrNFSe, aRetSF3, aDe
         If nLenIPed > 0
             cString += '<gItemPed>'
             For nItemPed := 1 To nLenIPed
-                cString += '<xItemPed>'+ AllTrim(aItemPed[nItemPed]) +'</xItemPed>'
+                cString += '<xItemPed>'+ AllTrim(str(val(aItemPed[nItemPed]))) +'</xItemPed>'
             Next nItemPed
             cString += '</gItemPed>'
         EndIf
@@ -3189,7 +3425,7 @@ Função para retornar o municipio prestação do XML de envio de NFS-e Nacional.
 @return	cString		Tag montada em forma de string.
 /*/
 //-----------------------------------------------------------------------
-static function prestacaoNac( cMunPrest, cDescMunP, aDest, cMunPSIAFI )
+static function prestacaoNac( cMunPrest, cDescMunP, aDest, cMunPSIAFI, cNftipo )
 	
 	Local aTabIBGE		:= {}
 	Local cString		:= ""
@@ -3203,6 +3439,7 @@ static function prestacaoNac( cMunPrest, cDescMunP, aDest, cMunPSIAFI )
 	default	cDescMunP	:= ""
 	default	cMunPrest	:= ""
 	default	cMunPSIAFI	:= ""
+    Default cNftipo     := ""
 	
 	aTabIBGE	:= spedTabIBGE()
 	
@@ -3221,7 +3458,7 @@ static function prestacaoNac( cMunPrest, cDescMunP, aDest, cMunPSIAFI )
 		//iIf( !Empty(aEndPres[09]), cPaisPres 	:= aEndPres[09] , Nil ) //09-País da prestação do serviço
 	Else
 
-		If lJescTur // Integração com módulo SIGAPFS
+		If lJEscJur // Integração com módulo SIGAPFS
 			cUFPres := SF2->F2_ESTPRES
 		ElseIf SC5->(ColumnPos("C5_ESTPRES")) > 0
 			cUFPres := IIF( !Empty(SC5->C5_ESTPRES), SC5->C5_ESTPRES, "" )
@@ -3262,6 +3499,9 @@ static function prestacaoNac( cMunPrest, cDescMunP, aDest, cMunPSIAFI )
 			cString	+= allTrim (cMunPrest) 
 		endif		
 	Endif	
+    iF EMPTY(cString) .AND. !EMPTY(cMunPrest)
+        cString	+= allTrim (cMunPrest) 
+    ENDIF 
 	
 return cString
 
@@ -3279,7 +3519,7 @@ Função para montar a tag de valores do XML de envio de NFS-e ao TSS.
 @return	cString		Tag montada em forma de string.
 /*/
 //-----------------------------------------------------------------------
-static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRecIrrf, aProd )
+static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRecIrrf, aProd,cNftipo, cAmbiente )
 	
 	Local cString		:= ""
     Local cCSTPisCofins := "" 
@@ -3291,8 +3531,8 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
     Local cOPTSIMP      := AllTrim( SupergetMV( "MV_OPTSIMP",, "2" ) )
     Local cMvTpImuni    := SuperGetMv("MV_TIMUNAC", ,"") //Tipo de imunidade do ISSQN - NFSe Nacional
     Local cMVREGIESP    := AllTrim( SupergetMV( "MV_REGIESP",, " " ) )
-    Local cLocPrest     := AllTrim( prestacaoNac( cMunPrest, cDescMunP, aDest ) )
-    Local cLocEmi       := AllTrim( if( type( "oSigamatX" ) == "U",SM0->M0_CODMUN,oSigamatX:M0_CODMUN ) )
+    Local cLocPrest     := AllTrim( prestacaoNac( cMunPrest, cDescMunP, aDest,,cNftipo ) )
+    Local cLocEmi       := AllTrim( SigaMatNF( "M0_CODMUN" ) )
 	Local lAglutina     := AllTrim(GetNewPar("MV_ITEMAGL","N")) == "S"
 
     Local oQryCDGCCF    := Nil as object
@@ -3323,6 +3563,7 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
     Local nValPis       := 0
     Local nValCof       := 0
     Local nTotalRet     := 0
+    Local nDescInc      := 0
 	Local lMVTRIBPORC	:= SuperGetMV( "MV_TRIBPOR",, .F. )
     Local lGeraPaisR    := .T.
 	
@@ -3336,6 +3577,8 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
 	Default cCodMun     := ""
 	Default aRetSF3		:= {}
 	Default lRecIrrf	:= .T.
+    Default cNftipo     := ""
+    Default cAmbiente   := ""
 
 	// Tratando o abatimento para quando houver mais de um item de serviço
 	If len(aISSQN) > 1
@@ -3443,28 +3686,83 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
      
     cString += '<valores>'
     cString += '<vServPrest>'
-    cString += '<vServ>'+ allTrim( convType( aTotal[2], 15, 2 ) ) +'</vServ>'
+    // ----- via Kiro Nt 009 locação ----------------
+    // NT009 99.03: vServ = pCopropriedade x vTotOper (quando houver gLocacao preenchido)
+    If (cAmbiente == "2" .or. dTos(date()) >= cDtnt009) .And. ( SubStr(StrTran(cTribNac,'.',''),1,6) $ "990300-00990300" ) .And. Len(aLocImov) >= 2 .And. aLocImov[2] > 0
+        cString += '<vServ>'+ allTrim( convType( Round( (aLocImov[1]/100) * aLocImov[2], 2 ), 15, 2 ) ) +'</vServ>'
+    Else
+        cString += '<vServ>'+ allTrim( convType( aTotal[2], 15, 2 ) ) +'</vServ>'
+    EndIf
     cString += '</vServPrest>'
     If (aISSQN[1][6] > 0 .OR. !Empty( nDescon ))//só destaca Desconto incondicionado se parametr deduçao estiver falso
         cString += '<vDescCondIncond>'
         If (lMvDescInc .and. !lDescCond) .Or. (SF4->F4_DESCOND <> '1' .and. !lConfTrIss)
-            cString += '<vDescIncond>' + convType(aISSQN[1][6],15,2)+ '</vDescIncond>'
+            If aISSQN[1][6] > 0
+                nDescInc := aISSQN[1][6]
+            ElseIf aISSQN[1][6] == 0 .and. Len(aProd[1])>=15 .and. aProd[1][15] > 0
+                nDescInc := aProd[1][15]
+            EndIf
+
+            // ----- via Kiro Nt 009 locação ----------------
+            // NT009 99.03: vDescIncond = pCopropriedade x vDescIncondTot
+            If (cAmbiente == "2" .or. dTos(date()) >= cDtnt009) .And. ( SubStr(StrTran(cTribNac,'.',''),1,6) $ "990300-00990300" ) .And. Len(aLocImov) >= 3
+                nDescInc := Round( (aLocImov[1]/100) * aLocImov[3], 2 )
+            EndIf
+
+            If nDescInc > 0
+                cString += '<vDescIncond>' + convType(nDescInc,15,2)+ '</vDescIncond>'
+            EndIf
         ElseIf (!lMvDescInc .and. lDescCond) .Or. (SF4->F4_DESCOND == '1' .and. !lConfTrIss)
+            // ----- via Kiro Nt 009 locação ----------------
+            // NT009 99.03: vDescCond = pCopropriedade x vDescCondTot
+            If (cAmbiente == "2" .or. dTos(date()) >= cDtnt009) .And. ( SubStr(StrTran(cTribNac,'.',''),1,6) $ "990300-00990300" ) .And. Len(aLocImov) >= 4
+                nDescon := Round( (aLocImov[1]/100) * aLocImov[4], 2 )
+            EndIf
             cString += '<vDescCond>' + convType(nDescon,15,2) + '</vDescCond>'
         EndIf
         cString += '</vDescCondIncond>'
     EndIf
-    if ( lMvded ) 
-        If !Empty(adeduz) .and. ADEDUZ[1][9] > 0 //só destaca Dedução se parametr deduçao estiver verdadeiro
+
+    if (cAmbiente == "1" .and. dTos(date()) < cDtnt009) .and. ( lMvded ) 
+        If !Empty(adeduz) .and. Len(aDeduz[1]) >= 9 .and. (ADEDUZ[1][9] > 0 .Or. ADEDUZ[1][8] > 0) 
             cString += '<vDedRed>'
-            cString += '<vDR>'+ allTrim( convType( ADEDUZ[1][9], 15, 2 ) ) +'</vDR>'
+            If !Empty(ADEDUZ[1][1]) .And. ADEDUZ[1][1] == "1" .And. ADEDUZ[1][8] > 0 // C6_TPDEDUZ == "1" (Percentual) - utiliza C6_PCDED - choice: pDR ou vDR
+                cString += '<pDR>'+ allTrim( convType( ADEDUZ[1][8], 6, 2 ) ) +'</pDR>' 
+            Else // C6_TPDEDUZ == "2" (Valor) ou default
+                cString += '<vDR>'+ allTrim( convType( ADEDUZ[1][9], 15, 2 ) ) +'</vDR>'
+            EndIf
             cString += '</vDedRed>'
-        elseif Len(aProd[1])>=43 .and. aProd[1][43] > 0 //só destaca Dedução se parametr deduçao estiver verdadeiro
+        elseif Len(aProd[1])>=43 .and. aProd[1][43] > 0 
             cString += '<vDedRed>'
             cString += '<vDR>'+ allTrim( convType( aProd[1][43], 15, 2 ) ) +'</vDR>'
             cString += '</vDedRed>'
         endif
+    endif 
+
+    //------------ NT 009 - vAjusteBC (unificacao dos ajustes da BC) ----------
+    // DSERTSS1-40566 - NT 009/2026 v1.04: o bloco <vDedRed> legado foi substituido
+    // pelo grupo <vAjusteBC> com o sub-grupo <documentos>/<docAjusteBC> conforme o
+    // schema oficial dps_tiposcomplexos_v1.02.xsd (tipo TCInfoValores / TCDocumentos).
+    cDocAjuste := ""
+    if ( lMvded ) .And. !Empty(aDeduz) .And. Len(aDeduz[1]) >= 9 .And. (aDeduz[1][9] > 0 .Or. aDeduz[1][8] > 0)
+        cDocAjuste := TSAjusteBCDoc(aDeduz)
     endif
+
+    // Gera o grupo pai apenas quando houver conteudo (vAjusteBC e opcional - minOccurs=0)
+    // quando entra em produção NT 009 
+    iF (cAmbiente == "2" .or. dTos(date()) >= cDtnt009) .and. (!Empty(cDocAjuste))
+        cString += '<vAjusteBC>'
+        if cNftipo $ "5-6"
+            cString += '<vAjusteBCISSQN>'+Convtype(SF2->F2_VALBRUT,15,2)+'</vAjusteBCISSQN>'
+        endif
+        if !Empty(cDocAjuste)
+            cString += '<documentos>'
+            cString += cDocAjuste
+            cString += '</documentos>'
+        endif
+        cString += '</vAjusteBC>'
+    endif
+    //----------- fim nt 009 -----------------------------------
 
     cString += '<trib>'
     cString += '<tribMun>'
@@ -3472,7 +3770,7 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
     do case
         case aTotal[3] == "4" // Imune (ERP)
             cTribIssqn := '2' // 2 - Imunidade
-        case (aTotal[3] == "7" .and. lConfTrIss  == .F.) .or. (aTotal[3] == "8" .and. lConfTrIss  == .T.) // Não Incidencia (ERP)
+        case (aTotal[3] == "7" .and. lConfTrIss  == .F.) .or. (aTotal[3] == "8" .and. lConfTrIss  == .T.) .or. (Substr(alltrim(APROD[1][23]),1,2) == "99")// Não Incidencia (ERP)
             cTribIssqn := '4' // 4 - Não Incidência;
         case (!Empty( aDest[9] ) .AND. aDest[9] $ "EX" .and. aTotal[3] $ "2-3" .and. lConfTrIss  == .F.) .or. (aTotal[3] == "9" .and. lConfTrIss  == .T.) // Exportacao (ERP) dentro ou fora do municipio
             cTribIssqn := '3' // 3 - Exportação de serviço
@@ -3486,7 +3784,7 @@ static function valoresNac( aISSQN, aRetido, aTotal, aDest, cCodMun,aLeiTrp,lRec
         lGeraPaisR  := fPaisResu(cPaisPrest, cTribIssqn,cTribNac)
         
         If lGeraPaisR
-            cString += '<cPaisResult>' + fPaisPrest() + '</cPaisResult>'// Pais de prestação //parra
+            cString += '<cPaisResult>' + fPaisPrest() + '</cPaisResult>'// Pais de prestação  
         EndIf
     endif 
 
@@ -4113,17 +4411,20 @@ Função para montar a tag de IBSCBS do XML de envio de NFS-e ao TSS.
 @return	cString	Tag montada em forma de string.
 /*/
 //-----------------------------------------------------------------------
-static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF3, aProd, aImoveis )
+static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF3, aProd, aImoveis,cNftipo )
     Local cString	     := ""
     Local cErro          := ""
     Local cAviso         := ""
     Local cXmlIBSCBS     := ""
     Local cTribNac       := ""
     Local cDocumentItemId:= ""
+    Local cTpOper        := "1" 
+    Local nRefNF         := 0  //Contador para iteracao das chaves NFS-e referenciadas
 
     Local aArea         := GetArea()
     Local lLocBac	    := SuperGetMv("MV_LOCBAC",, .F.) //Integracao com módulo de Locações SIGALOC com BackOffice com Notas ou Pedido de venda ou Compras
     Local lUsaSF3       := GetNewPar("MV_ENVSF3",.F.)
+    Local cServTpOpe	:= AllTrim( SuperGetMv( "MV_INDOPER", .F., "" ) )
 
     Default cCodMun	    := ""
     Default cClieFor    := ""
@@ -4134,6 +4435,7 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
     Default aRetSF3     := {}
     Default aProd       := {}
     Default aImoveis    := {}
+    Default cNftipo     := ""
 
     Private oXmlRefTri := Nil
     Private oXmlIBSCBS := Nil
@@ -4142,6 +4444,10 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
         cTribNac := allTrim(aRetSF3[1][3])
     ElseIf !Empty(allTrim(aProd[1][32]))
         cTribNac := allTrim(aProd[1][32])
+    EndIf
+
+    If ( ValType(aNota) <> "U" .And. Len(aNota) > 10 .And. AllTrim(aNota[12]) $ "12345" ) // Indicadores de tipo de operação que devem ser considerados para geração da tag tpOper	
+        cTpOper := aNota[12]
     EndIf
     
     cDocumentItemId := GetTribID( SF2->F2_DOC, SF2->F2_SERIE, SF2->F2_CLIENTE, SF2->F2_LOJA)
@@ -4158,9 +4464,10 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
         EndIf
         If type("oXmlIBSCBS") <> "U"
             cString += "<IBSCBS>"
-                //Indicador da finalidade da emissão de NFS-e
-                cString += "<finNFSe>0</finNFSe>"
-
+                iF cAmbiente == "1" .and. dTos(date()) < cDtnt009// quando entra em produção NT 009
+                    //Indicador da finalidade da emissão de NFS-e
+                    cString += "<finNFSe>0</finNFSe>"
+                endif 
                 //Indicador da finalidade da emissão de NFS-e:
                 //0 - NFS-e regular;
                 If type("aDest[30]")<>"U" .and. aDest[30] == "F"
@@ -4170,27 +4477,57 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
                 EndIf
 
                 //Código indicador da operação de fornecimento, conforme tabela "código indicador de operação"
-                IF TYPE("oXmlIBSCBS:_IBSCBS:_CINDOP")<>"U" .AND. !EMPTY(oXmlIBSCBS:_IBSCBS:_CINDOP:TEXT)
+                If TYPE("oXmlIBSCBS:_IBSCBS:_CINDOP")<>"U" .AND. !EMPTY(oXmlIBSCBS:_IBSCBS:_CINDOP:TEXT)
                     cString += "<cIndOp>"+oXmlIBSCBS:_IBSCBS:_CINDOP:TEXT+"</cIndOp>"
-                ENDIF
+                EndIf
                 
-                //"Código do tipo de Operação (tpOper) não pode ser informado quando não se tratar de uma compra governamental
-                // ou um dos serviços da LC 116/2003 listados: 25.05; 15.09; 17.12; 10.05."
-                If lUsaSF3 .and. type("aRetSF3[1][3]") <>"U" .and. (SubStr(allTrim(aRetSF3[1][3]),1,4) $ "2505-1509-1712-1005" .OR. ADEST[22] == 'EP')
-                    cString += "<tpOper>1</tpOper>" // De onde buscar ? campo opcional
-                Elseif !lUsaSF3 .and.  type("aProd[1][32]") <> "U" .and. (SubStr(allTrim(aProd[1][32]),1,4) $ "2505-1509-1712-1005" .OR. ADEST[22] == 'EP')
-                    cString += "<tpOper>1</tpOper>" // De onde buscar ? campo opcional
+                //"Código do tipo de Operação (tpOper) não pode ser informado quando não se tratar de uma compra governamental ou um dos serviços da LC 116/2003 listados: 25.05; 15.09; 17.12; 10.05."
+                // Parâmetro MV_INDOPER utilizado para indicar o código do serviço de ISS (B1_CODISS) que exige o envio do tipo de operação na NFS-e (tag <tpOper>). Documentação técnica: https://tdn.totvs.com/pages/viewpage.action?pageId=1041792076
+                If lUsaSF3 .And. type("aRetSF3[1][3]") <>"U" .And. (SubStr(AllTrim(aRetSF3[1][3]),1,4) $ "2505-1509-1712-1005" .Or. SubStr(StrTran( AllTrim(aRetSF3[1][3]), '.', '' ),1,6) $ cServTpOpe .Or. ADEST[22] == 'EP')
+                    cString += "<tpOper>" + cTpOper + "</tpOper>"
+                Elseif !lUsaSF3 .And.  type("aProd[1][32]") <> "U" .And. ( SubStr(AllTrim(aProd[1][32]),1,4) $ "2505-1509-1712-1005" .Or. SubStr(StrTran( AllTrim(aProd[1][32]), '.', '' ),1,6) $ cServTpOpe .Or. ADEST[22] == 'EP')
+                    cString += "<tpOper>" + cTpOper + "</tpOper>"
                 Endif
-
-                // De onde buscar se NFSE hoje não tem processo de referenciação campo opcional.
-                //cString   += '<gRefNFSe>'
-                    //cString   += '<refNFSe>'+  +"</refNFSe>"
-                //cString   += '</gRefNFSe>'
-
-                //Tipo de ente governamental Para administração pública direta e suas autarquias e fundações: 1 - União; 2 - Estado; 3 - Distrito Federal; 4 - Município;
-                IF ADEST[22] == "EP"
-                    cString += "<tpEnteGov>1</tpEnteGov>" //Nao existe no Protheus
+                iF cAmbiente == "1" .and. dTos(date()) < cDtnt009// quando entra em produção NT 009    
+                    //-----------------------------------------------------------------------------------
+                    // - Grupo de NFS-e referenciadas ---> Chave da NFS-e referenciada.
+                    // - Complemento por Documento Fiscal -> Informações Complementares -> Documentos Fiscais -> Campo Chave NF-e(CDD_CHVNFE) 
+                    //-----------------------------------------------------------------------------------
+                    If ( cTpOper $ "2-3" .And. Len( aChvRefNF ) > 0 )
+                        cString += '<gRefNFSe>'
+                        For nRefNF := 1 To Min( Len( aChvRefNF ), 99 )  //For nRefNF := 1 To Len( aChvRefNF )
+                            cString += '<refNFSe>' + aChvRefNF[nRefNF] + '</refNFSe>'
+                        Next nRefNF
+                        cString += '</gRefNFSe>'
+                    EndIf
+                Endif 
+                iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
+                    // --- apaga conteudo do array de notas referenciadas e busca as notas da DKN -- NT 009 
+                    If cNftipo $ "5-6" 
+                        aSize(aChvRefNF, 0)  // esvazia o array
+                        aChvRefNF := fBuscaDocRef(SF2->F2_DOC) // copia o conteudo do array da funo 
+                    endif 
+                    //-----------------------------------------------------------------------------------
+                    // - Grupo de NFS-e referenciadas ---> Chave da NFS-e referenciada.
+                    // - Complemento por Documento Fiscal -> Informações Complementares -> Documentos Fiscais -> Campo Chave NF-e(CDD_CHVNFE) 
+                    //-----------------------------------------------------------------------------------
+                    //---------------------------------NT 009 nao entra na primeira fase ------------------------------------------- 
+                    If ( cTpOper $ "2-3" .or. cNftipo $ "5-6") .And. Len( aChvRefNF ) > 0 
+                        cString += '<gRefNFSe>'
+                        For nRefNF := 1 To Min( Len( aChvRefNF ), 99 )
+                            If !Empty(aChvRefNF[nRefNF])
+                                cString += '<refNFSe>' + aChvRefNF[nRefNF] + '</refNFSe>'
+                            Endif
+                        Next nRefNF
+                        cString += '</gRefNFSe>'
+                    EndIf
                 ENDIF 
+                //Tipo de ente governamental Para administração pública direta e suas autarquias e fundações: 1 - União; 2 - Estado; 3 - Distrito Federal; 4 - Município;
+                If ( Len( aDest ) > 31 .And. !Empty( AllTrim(aDest[32])) )
+                    cString += "<tpEnteGov>" + AllTrim( aDest[32] ) + "</tpEnteGov>" // Documentação Técnica: https://tdn.totvs.com/display/public/PROT/Ente+Governamental
+                ElseIf ADEST[22] == "EP"
+                    cString += "<tpEnteGov>1</tpEnteGov>" //Nao existe no Protheus
+                EndIf 
 
                 //A respeito do Destinatário dos serviços: 0 – o destinatário é o próprio tomador/adquirente identificado na NFS-e (tomador = adquirente = destinatário);
                 // 1 – o destinatário não é o próprio adquirente, podendo ser outra pessoa, física ou jurídica (ou equiparada), ou um estabelecimento diferente do indicado como tomador (tomador = adquirente ? destinatário)
@@ -4208,8 +4545,9 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
                 //--------------------------------------------------------------------------------------------------------------
                 //RT NFSe Nacional - Grupo de informações de operações relacionadas a bens imóveis, exceto obras. <imovel>
                 //--------------------------------------------------------------------------------------------------------------
+                // ----- via Kiro Nt 009 locação ----------------
                 If !Empty( aImoveis )
-                    cString += ImovelNac( aImoveis )
+                    cString += ImovelNac( aImoveis, cTribNac, (cAmbiente == "2" .or. dTos(date()) >= cDtnt009) ) // NT009 99.03: codigo de tributacao + vigencia para gLocacao/gUnidImob
                 EndIf
 
                 //--------------------------------------------------------------------------------------------------------------
@@ -4219,10 +4557,7 @@ static function IbsCbs( aDest, cCodMun, aNota, cClieFor, cLoja, aEntrega, aRetSF
                     cString += LocBensMov( aProd[1][44][01], aProd[1][44][02])
                 EndIf
                 
-                // bloco Valores
-                If type("oXmlIBSCBS") <> "U"
-                    cString += IbsCbsValo(oXmlIBSCBS)
-                Endif 
+                cString += IbsCbsValo(oXmlIBSCBS,cNftipo)  
 
             cString += "</IBSCBS>"
             
@@ -4328,20 +4663,31 @@ Grupo de valores do IBS/CBS
 @since 18/09/2025
 @param oXml, object, XML parseado com impostos.
 /*/
-Static Function IbsCbsValo(oXmlIBSCBS)
-    Local cString   := ""
+Static Function IbsCbsValo(oXmlIBSCBS,cNfTipo)
+    Local cString    := ""
 
     Default oXml    := Nil
-
-    //Existe um grupo anterior as tags abaixo o gReeRepRes porém parece se tratar de referenciamento de nota, como vamos fazer ? campo opcional
+    Default cNfTipo := ""
 
     cString := "<valores>"
+        If cAmbiente == "1" .And. dTos(Date()) < cDtnt009
+            cString += NacReeRepRes(aReeRepRes)
+        EndIf
         cString += "<trib>"
-            cString += "<gIBSCBS>"
+            iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
                 iF TYPE("oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CST")<>"U" .AND. TYPE("oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCLASSTRIB") <> "U"
                     cString += '<CST>'+oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CST:TEXT+'</CST>'
                     cString += '<cClassTrib>'+oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCLASSTRIB:TEXT+'</cClassTrib>'
                 Endif
+            Endif 
+
+            cString += "<gIBSCBS>"
+                iF cAmbiente == "1" .and. dTos(date()) < cDtnt009// quando entra em produção NT 009    
+                    iF TYPE("oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CST")<>"U" .AND. TYPE("oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCLASSTRIB") <> "U"
+                        cString += '<CST>'+oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CST:TEXT+'</CST>'
+                        cString += '<cClassTrib>'+oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCLASSTRIB:TEXT+'</cClassTrib>'
+                    Endif
+                Endif 
                 If Type("oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCREDPRES") <> "U"
                     cString += '<cCredPres>'+oXmlIBSCBS:_IBSCBS:_TRIBUTO:_CCREDPRES:TEXT+'</cCredPres>'
                 EndIf
@@ -4366,11 +4712,318 @@ Static Function IbsCbsValo(oXmlIBSCBS)
                     cString += "</gDif>"
                 EndIf
 
-            cString += "</gIBSCBS>"
+            cString += "</gIBSCBS>" 
+            // - - - -- comentado trecho nao entra na NT 009 primeira fase - - - - -
+            /*iF cAmbiente == "2" .or. dTos(date()) >= cDtnt009// quando entra em produção NT 009
+                //------------- NT 009 ---------------------
+                If cNfTipo $ "5-6"// se for nota de Credid/Deb complementar MATA600 
+                    cString += "<gIBSCBSAjuste>"
+                    cString += "<vIBS>"+Convtype(oXmlIBSCBS:_IBSCBS:_TRIBUTO:_GIBSCBS:_GIBSMUN:_VIBSMUN:TEXT,15,2)+"</vIBS>"
+                    cString += "<vCBS>"+Convtype(oXmlIBSCBS:_IBSCBS:_TRIBUTO:_GIBSCBS:_GCBS:_VCBS:TEXT,15,2)+"</vCBS>"
+                    cString += "</gIBSCBSAjuste>"
+                endif 
+                //------------- NT 009 ---------------------
+            Endif */
         cString += "</trib>"
     cString += "</valores>"
 
 Return cString
+
+//-----------------------------------------------------------------------
+/*/{Protheus.doc} TSAjusteBCDoc
+Monta a lista de documentos (docAjusteBC) do grupo vAjusteBC conforme o
+schema da NT 009/2026 v1.04 (dps_tiposcomplexos_v1.02.xsd / TCListaDocAjustesBC).
+Cada posicao de aDeduz (origem SC6) gera um docAjusteBC com tpAjusteBC,
+vTotDoc, vAjusteAplic, dtEmiDoc, o choice do documento (dFeNacional quando o
+documento esta no Repositorio Nacional - MV_NFSENAC="S", caso contrario
+docFiscalOutro) e o grupo fornec (fornecedor do documento referenciado).
+
+Issue DSERTSS1-40566.
+
+@type function
+@version 12.1.2510
+@author Fabio Morales Parra
+@since 16/10/2026
+@param aDeduz, array, Lista de deducoes (origem SC6) ja posicionada.
+@return cRet, character, XML com os elementos docAjusteBC (sem a tag <documentos>).
+/*/
+//-----------------------------------------------------------------------
+Static Function TSAjusteBCDoc(aDeduz)
+    Local cRet      := ""
+    Local nI        := 0
+    Local cTpAjuste := ""
+    Local nVTotDoc  := 0
+    Local nVAplic   := 0
+    Local cForDed   := ""
+    Local cLojDed   := ""
+    Local cNFDed    := ""
+    Local cSerDed   := ""
+    Local cMotDed   := ""
+    Local lRepNac   := ( AllTrim(SuperGetMV("MV_NFSENAC",,"1")) == "S" ) // Documento no Repositorio Nacional
+    Local aAreaSA2  := {}
+    Local cDatabase := dtos(dDataBase)
+
+    Default aDeduz  := {}
+
+    For nI := 1 To Len(aDeduz)
+        // Guarda: so gera documento com valor de ajuste
+        If Len(aDeduz[nI]) < 9 .Or. !(aDeduz[nI][9] > 0 .Or. aDeduz[nI][8] > 0)
+            Loop
+        EndIf
+
+        cMotDed   := AllTrim(cValToChar(aDeduz[nI][2]))  // C6_MOTDED
+        cForDed   := AllTrim(cValToChar(aDeduz[nI][3]))  // C6_FORDED
+        cLojDed   := AllTrim(cValToChar(aDeduz[nI][4]))  // C6_LOJDED
+        cSerDed   := AllTrim(cValToChar(aDeduz[nI][5]))  // C6_SERDED
+        cNFDed    := AllTrim(cValToChar(aDeduz[nI][6]))  // C6_NFDED
+        nVTotDoc  := aDeduz[nI][7]                        // C6_VLNFD
+        nVAplic   := aDeduz[nI][9]                        // C6_VLDED / abatimentos
+
+        cTpAjuste := TSMotToTpAjuste(cMotDed)            // De-Para C6_MOTDED -> tpAjusteBC
+
+        cRet += '<docAjusteBC>'
+        cRet += '<tpAjusteBC>' + cTpAjuste + '</tpAjusteBC>'
+        cRet += '<vTotDoc>' + AllTrim(ConvType(nVTotDoc,15,2)) + '</vTotDoc>'
+        cRet += '<vAjusteAplic>' + AllTrim(ConvType(nVAplic,15,2)) + '</vAjusteAplic>'
+        cRet += '<dtEmiDoc>' + substr(cDataBase,1,4)+'-'+ substr(cDataBase,5,2)+'-'+substr(cDataBase,7,2) + '</dtEmiDoc>' // PREMISSA: data base (confirmar origem real)
+
+        // choice: documento no Repositorio Nacional (dFeNacional) ou nao (docFiscalOutro)
+        If lRepNac
+            cRet += '<dFeNacional>'
+            cRet += '<tipoChaveDFe>9</tipoChaveDFe>'
+            cRet += '<xTipoChaveDFe>NFSe referenciada</xTipoChaveDFe>'
+            cRet += '<chaveDFe>' + cSerDed + cNFDed + '</chaveDFe>' // PREMISSA: chave DF-e (confirmar origem real)
+            cRet += '</dFeNacional>'
+        Else
+            cRet += '<docFiscalOutro>'
+            cRet += '<cMunDocFiscal>' + AllTrim(cMunIss) + '</cMunDocFiscal>'
+            cRet += '<nDocFiscal>' + cNFDed + '</nDocFiscal>'
+            cRet += '<xDocFiscal>Documento de ajuste da base de calculo</xDocFiscal>'
+            cRet += '</docFiscalOutro>'
+        EndIf
+
+        // fornec: fornecedor do documento referenciado (SA2 via C6_FORDED/C6_LOJDED)
+        If !Empty(cForDed)
+            aAreaSA2 := SA2->(GetArea())
+            SA2->(DbSetOrder(1)) // A2_FILIAL+A2_COD+A2_LOJA
+            If SA2->(DbSeek(xFilial("SA2") + PadR(cForDed,TamSX3("A2_COD")[1]) + PadR(cLojDed,TamSX3("A2_LOJA")[1])))
+                cRet += '<fornec>'
+                cRet += '<CNPJ>' + PadL(AllTrim(SA2->A2_CGC),14,'0') + '</CNPJ>'
+                cRet += '<xNome>' + AllTrim(SA2->A2_NOME) + '</xNome>'
+                cRet += '</fornec>'
+            EndIf
+            RestArea(aAreaSA2)
+        EndIf
+
+        cRet += '</docAjusteBC>'
+    Next nI
+
+Return cRet
+
+//-----------------------------------------------------------------------
+/*/{Protheus.doc} TSMotToTpAjuste
+De-Para do motivo da deducao (C6_MOTDED) para o codigo tpAjusteBC do enum
+TSTipoAjusteBC da NT 009/2026 (valores validos: 2,5,6,7,8,9,99,101..105,199).
+
+Issue DSERTSS1-40566. PREMISSA a validar com o PO: o mapeamento abaixo e um
+ponto-de-partida; o dominio real de C6_MOTDED deve ser confirmado.
+
+@type function
+@version 12.1.2510
+@author Fabio Morales Parra
+@since 16/10/2026
+@param cMotDed, character, Conteudo de C6_MOTDED.
+@return cTp, character, Codigo tpAjusteBC correspondente.
+/*/
+//-----------------------------------------------------------------------
+Static Function TSMotToTpAjuste(cMotDed)
+    Local cTp := "99" // default: Outras deducoes exclusivas do ISSQN
+
+    Default cMotDed := ""
+    cMotDed := AllTrim(cMotDed)
+
+    Do Case
+        Case cMotDed == "2" ; cTp := "2"   // Materiais
+        Case cMotDed == "5" ; cTp := "5"   // Repasse consorciado
+        Case cMotDed == "6" ; cTp := "6"   // Repasse plano de saude
+        Case cMotDed == "7" ; cTp := "7"   // Servicos
+        Case cMotDed == "8" ; cTp := "8"   // Subempreitada de mao de obra
+        Case cMotDed == "9" ; cTp := "9"   // Profissional parceiro
+        OtherWise           ; cTp := "99"  // Outras deducoes exclusivas do ISSQN
+    EndCase
+
+Return cTp
+
+/*/{Protheus.doc} NacReeRepRes
+Monta o grupo gReeRepRes (NT 004 - IBSCBS/valores) da DPS Nacional com os
+documentos de repasse coletados no loop de itens de filtrarnf (aReeRepRes).
+A DPS e gerada no leiaute final, sem conversao no TSS.
+@type function
+@version P12 V1.2610
+@author Gabriel Jesus
+@since 5/11/2026
+@param aReeRepRes, array, Array com os dados coletados na C6.
+/*/
+Static Function NacReeRepRes( aReeRepRes )
+	local cString		:= ""
+	local cCPFCNPJ		:= ""
+	local cNome			:= ""
+	local cNif			:= ""
+	local cNaoNif		:= ""
+	local cUfFornec		:= ""
+	local cTpReeRepRes	:= ""
+	local cCodMunForn	:= ""
+	local dDtEmiDoc		:= CToD("")
+	local nX			:= 0
+	local nTamChave 	:= 0
+	local cModelo   	:= ""
+	local cTipoChave  	:= "" 
+
+	Default aReeRepRes	:= {}
+
+	if len( aReeRepRes ) <= 0
+		return cString
+	endif
+
+	cString	+= "<gReeRepRes>"
+
+	for nX := 1 to len( aReeRepRes )
+		cCPFCNPJ 	:=  allTrim( posicione( "SA2", 1, xFilial( "SA2" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A2_CGC" ) )
+		cNome    	:=	allTrim( posicione( "SA2", 1, xFilial( "SA2" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A2_NOME" ) )
+		cNif 	 	:=	allTrim( posicione( "SA2", 1, xFilial( "SA2" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A2_NIFEX" ) )
+		cUfFornec	:=  allTrim( posicione( "SA2", 1, xFilial( "SA2" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A2_EST" ) )
+		cCodMunForn :=  allTrim( posicione( "SA2", 1, xFilial( "SA2" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A2_COD_MUN" ) )
+
+		If Empty(cCPFCNPJ) .And. Empty(cNome) .And. Empty(cNif) .And. Empty(cUfFornec) .And. Empty(cCodMunForn)
+			cCPFCNPJ 	:=	allTrim( posicione( "SA1", 1, xFilial( "SA1" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A1_CGC" ) )
+			cNome    	:=	allTrim( posicione( "SA1", 1, xFilial( "SA1" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A1_NOME" ) )
+			cNif 	 	:=	allTrim( posicione( "SA1", 1, xFilial( "SA1" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A1_NIF" ) )
+			cUfFornec	:=  allTrim( posicione( "SA1", 1, xFilial( "SA1" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A1_EST" ) )
+			cCodMunForn :=  allTrim( posicione( "SA1", 1, xFilial( "SA1" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3], "A1_COD_MUN" ) )
+		EndIf
+
+		//--------------------------------------------------------------------------
+		//- Busca motivo de nao preenchimento do NIF (EXJ_MOTNIF) do fornecedor
+		//- do documento referenciado, quando este for do exterior (UF = "EX").
+		//--------------------------------------------------------------------------
+		If Upper( cUfFornec ) == "EX"
+			DbSelectArea( "EXJ" )
+			DbSetOrder( 1 ) // EXJ_FILIAL + EXJ_COD + EXJ_LOJA
+			If DbSeek( xFilial( "EXJ" ) + aReeRepRes[nX][2] + aReeRepRes[nX][3] )
+				cNaoNif := allTrim( EXJ->EXJ_MOTNIF )
+			EndIf
+		EndIf
+
+		//--------------------------------------------------------------------------------------
+		//- Conversao C6_MOTDED -> tpReeRepRes, confirmada pelo usuario em 01/10/2026
+		//--------------------------------------------------------------------------------------
+		do case
+			case allTrim( aReeRepRes[nX][1] ) == "3"
+				cTpReeRepRes := "04" // Reembolso agencia propaganda - servicos de midia por conta e ordem de terceiro
+			case allTrim( aReeRepRes[nX][1] ) == "2"
+				cTpReeRepRes := "03" // Reembolso agencia propaganda - producao externa por conta e ordem de terceiro
+			otherwise
+				cTpReeRepRes := "99" // Outros reembolsos ou ressarcimentos
+		endcase
+
+		//--------------------------------------------------------------------------------------
+		//- Data de emissao do documento: preferencialmente a data real vinda de CDD_DATEMI
+		//- (posicao 9); se CDD nao tiver o registro, cai no fallback C6_DATFAT (posicao 7)
+		//--------------------------------------------------------------------------------------
+		dDtEmiDoc := aReeRepRes[nX][7]
+		if !Empty( aReeRepRes[nX][9] )
+			dDtEmiDoc := aReeRepRes[nX][9]
+		endif
+		cString	+= "<documentos>"
+			//--------------------------------------------------------------------------------------
+			//Verificacao do tipo de documento referenciado
+			//--------------------------------------------------------------------------------------
+			nTamChave	:= Len( AllTrim( aReeRepRes[nX][11] ) )
+			If nTamChave == 50
+				// NFS-e Nacional (50 posicoes) -> ADN
+				cTipoChave := "1" 
+			ElseIf nTamChave == 44
+				cModelo := SubStr( AllTrim( aReeRepRes[nX][11] ), 21, 2 )
+				Do Case
+					Case cModelo == "55"   // NF-e
+						cTipoChave := "2"
+					Case cModelo $ "57/67" // CT-e / CT-e OS
+						cTipoChave := "3" 
+					OtherWise
+						cTipoChave := "9"   // Outro
+				EndCase
+			EndIf
+			//----------------------------------------------------------------------------------
+			//- tpDocumento exige um (choice) de tipo de documento (dFeNacional/docFiscalOutro/
+			//- docOutro), ocorrencia 1-1. Quando CDD_CHVNFE (posicao 11) esta preenchida, o
+			//- documento referenciado e uma NFs-e identificada por chave - usa-se dFeNacional
+			//- (tipoChaveDFE 2 = NF-e. Nos demais casos, usa-se
+			//- docFiscalOutro (codmun + numero + especie/descricao), com os dados disponiveis em SC6/CDD.
+			//----------------------------------------------------------------------------------
+			if !Empty( aReeRepRes[nX][11] ) // CDD_CHVNFE preenchida -> documento e NFs-e com chave
+				cString	+= "<dFeNacional>"
+					cString	+= "<tipoChaveDFe>" + cTipoChave + "</tipoChaveDFe>" 
+					If cTipoChave == "9"
+						cString	+= "<xTipoChaveDFe>Modelo de documento nao mapeado</xTipoChaveDFe>" 
+					EndIf
+					cString	+= "<chaveDFe>" + allTrim( aReeRepRes[nX][11] ) + "</chaveDFe>"
+				cString	+= "</dFeNacional>"
+			elseif !Empty( aReeRepRes[nX][8] ) .And. aReeRepRes[nX][8] <= CToD( "31/12/2025" )
+				cString	+= "<docFiscalOutro>" 
+					cString	+= "<cMunDocFiscal>" + UfIBGEUni(cUfFornec) + cCodMunForn + "</cMunDocFiscal>"
+					cString += "<nDocFiscal>" + allTrim( aReeRepRes[nX][4] ) + "</nDocFiscal>"
+					cString += "<xDocFiscal>" + "Especie " + allTrim( aReeRepRes[nX][10] ) + " - serie " + allTrim( aReeRepRes[nX][5] ) + "</xDocFiscal>"
+				cString	+= "</docFiscalOutro>"
+			else
+				cString	+= "<docOutro>"
+					cString	+= "<nDoc>" + allTrim( aReeRepRes[nX][4] ) + "</nDoc>"
+					cString += "<xDoc>" + "Especie " + allTrim( aReeRepRes[nX][10] ) + " - serie " + allTrim( aReeRepRes[nX][5] ) + "</xDoc>"
+				cString	+= "</docOutro>"
+			endif
+
+			//----------------------------------------------------------------------------------
+			//- Montagem do fornecedor/cliente
+			//----------------------------------------------------------------------------------
+			cString	+= "<fornec>"
+				if !Empty( cCPFCNPJ ) .And. Len(AllTrim(cCPFCNPJ)) == 14
+					cString	+= "<CNPJ>" + cCPFCNPJ + "</CNPJ>"
+                ElseIf !Empty( cCPFCNPJ ) .And. Len(AllTrim(cCPFCNPJ)) == 11
+                    cString	+= "<CPF>" + cCPFCNPJ + "</CPF>"
+				elseif Upper( cUfFornec ) == "EX"
+					if !Empty( cNif )
+						cString	+= "<NIF>" + cNif + "</NIF>"
+					elseif cNaoNif == "1"
+						cString	+= "<cNaoNIF>1</cNaoNIF>" // 1 - Dispensado do NIF
+					else
+						cString	+= "<cNaoNIF>2</cNaoNIF>" // 2 - Nao exigencia do NIF
+					endif
+				endif
+				cString	+= "<xNome>" + cNome + "</xNome>"
+			cString	+= "</fornec>"
+
+			if !Empty( dDtEmiDoc )
+				cString	+= "<dtEmiDoc>" + subStr( dToS( dDtEmiDoc ), 1, 4 ) + "-" + subStr( dToS( dDtEmiDoc ), 5, 2 ) + "-" + subStr( Dtos( dDtEmiDoc ), 7, 2 ) + "</dtEmiDoc>"
+			endif
+
+			if !Empty( aReeRepRes[nX][8] )
+				cString	+= "<dtCompDoc>" + subStr( dToS( aReeRepRes[nX][8] ), 1, 4 ) + "-" + subStr( dToS( aReeRepRes[nX][8] ), 5, 2 ) + "-" + subStr( Dtos( aReeRepRes[nX][8] ), 7, 2 ) + "</dtCompDoc>"
+			endif
+
+			cString	+= "<tpReeRepRes>" + cTpReeRepRes + "</tpReeRepRes>"
+
+			if cTpReeRepRes == "99"
+				cString	+= "<xTpReeRepRes>Motivo nao mapeado - " + allTrim( aReeRepRes[nX][1] ) + "</xTpReeRepRes>"
+			endif
+
+			cString	+= "<vlrReeRepRes>" + allTrim( convType( aReeRepRes[nX][6], 15, 2 ) ) + "</vlrReeRepRes>"
+
+		cString	+= "</documentos>"
+
+	next nX
+
+	cString	+= "</gReeRepRes>"
+
+return cString
 
 //-----------------------------------------------------------------------
 /*/{Protheus.doc}  GetTribID
@@ -4578,9 +5231,9 @@ Static Function gtotTribPrc(cNBS)
 			cString += "<totTrib>"
 			
 			cString += 		"<pTotTrib>"
-			cString += 			"<pTotTribFed>"+ cValtoChar(nTribFed) +"</pTotTribFed>"
-			cString += 			"<pTotTribEst>"+ cValtoChar(nTribEst) +"</pTotTribEst>"
-			cString += 			"<pTotTribMun>"+ cValtoChar(nTribMun) +"</pTotTribMun>"
+			cString += 			"<pTotTribFed>"+ convType(nTribFed, 6, 2 ) +"</pTotTribFed>"
+			cString += 			"<pTotTribEst>"+ convType(nTribEst, 6, 2 ) +"</pTotTribEst>"
+			cString += 			"<pTotTribMun>"+ convType(nTribMun, 6, 2 ) +"</pTotTribMun>"
 			cString += 		"</pTotTrib>"
 
 			cString += "</totTrib>"
@@ -4591,7 +5244,7 @@ Static Function gtotTribPrc(cNBS)
 	elseif cMVOPTSIMP == "1"
 
 		cString += 	"<totTrib>"
-		cString += 	    "<pTotTribSN>"+ cValtoChar(nTribSN) +"</pTotTribSN>"
+		cString += 	    "<pTotTribSN>"+ convType( nTribSN, 6, 2 ) +"</pTotTribSN>"
 		cString += 	"</totTrib>"
 		
 	endif
@@ -5196,7 +5849,8 @@ Gera o grupo <imovel> com identificação por cCIB ou endereço (<end>), conforme r
 @return	cString		character	XML do grupo imovel ou string vazia em caso de erro
 /*/
 //-------------------------------------------------------------------
-Static Function ImovelNac( aImoveis )
+// ----- via Kiro Nt 009 locação ----------------
+Static Function ImovelNac( aImoveis, cTribNac, lNt009 )
 
 	Local cString		:= ""
 	Local cCCIB			:= ""
@@ -5210,8 +5864,14 @@ Static Function ImovelNac( aImoveis )
 	Local cCidade		:= ""
 	Local cEstProv		:= ""
     Local cPais         := "01058"
+    // ----- via Kiro Nt 009 locação ----------------
+    Local cMun          := ""
+    Local cLoc          := ""
+    Local lLoc9903      := .F.
 
     Default aImoveis		:= {}
+    Default cTribNac        := ""
+    Default lNt009          := .F.
     
 
 	//---------------------------------------------------------------
@@ -5314,13 +5974,118 @@ Static Function ImovelNac( aImoveis )
             cString += '</end>'
         EndIf
 
+        // ----- via Kiro Nt 009 locação ----------------
+        // NT009: na vigencia da NT009 o grupo imovel passa a ter cMun + gLocacao + gUnidImob.
+        // No legado (pre-NT009 / construcao civil) mantem-se a estrutura anterior (sem gUnidImob).
+        lLoc9903 := ( "9903" $ SubStr(StrTran(cTribNac,'.',''),1,6) )
+        If lNt009
+            If lLoc9903 .And. Len(aImoveis) >= 19 .And. !Empty(aImoveis[19])
+                cString += TSGAjusteBCLoc( aImoveis[17], aImoveis[18], aImoveis[19] )
+            EndIf
+            cString := '<gUnidImob>' + cString + '</gUnidImob>'
+
+            If Len(aImoveis) >= 06 .And. !Empty(AllTrim(aImoveis[06]))
+                cMun := '<cMun>' + SubStr(AllTrim(aImoveis[06]),1,7) + '</cMun>'
+            EndIf
+            If lLoc9903 .And. Len(aImoveis) >= 13 .And. !Empty(aImoveis[13])
+                cLoc := TSGLocacao(aImoveis)
+            EndIf
+        EndIf
+
         //---------------------------------------------------------------
 	    // Envolver com tag <imovel>
         //---------------------------------------------------------------
-        cString := '<imovel>' + cString + '</imovel>'
+        cString := '<imovel>' + cMun + cLoc + cString + '</imovel>'
     EndIf    
 
 Return cString
+
+// ----- via Kiro Nt 009 locação ----------------
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TSGLocacao
+Monta o grupo <gLocacao> (NT009 subitem 99.03) a partir das posicoes 12..16 de aImoveis.
+@type function
+@author Fabio Morales Parra
+@since 26/10/2026
+@version 12.1.2510
+@param aImoveis, array, Array posicional de dados do imovel (MV_XMLIMOV)
+@return character, XML do grupo gLocacao
+/*/
+//-------------------------------------------------------------------
+Static Function TSGLocacao(aImoveis)
+    Local cStr := ""
+    Default aImoveis := {}
+    cStr += '<pCopropriedade>' + AllTrim(ConvType(Val(aImoveis[12]),6,2)) + '</pCopropriedade>'
+    cStr += '<vTotOper>' + AllTrim(ConvType(Val(aImoveis[13]),15,2)) + '</vTotOper>'
+    If Len(aImoveis) >= 14 .And. (!Empty(aImoveis[14])) .AND. VAL(aImoveis[14]) >0
+        cStr += '<vDescIncondTot>' + AllTrim(ConvType(Val(aImoveis[14]),15,2)) + '</vDescIncondTot>'
+    EndIf
+    If Len(aImoveis) >= 15 .And. !Empty(aImoveis[15]) .AND. VAL(aImoveis[15]) >0
+        cStr += '<vDescCondTot>' + AllTrim(ConvType(Val(aImoveis[15]),15,2)) + '</vDescCondTot>'
+    EndIf
+    If Len(aImoveis) >= 16 .And. !Empty(aImoveis[16])
+        cStr += '<dVencOrig>' + TSDataXml(aImoveis[16]) + '</dVencOrig>'
+    EndIf
+Return '<gLocacao>' + cStr + '</gLocacao>'
+
+// ----- via Kiro Nt 009 locação ----------------
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TSGAjusteBCLoc
+Monta o grupo <gAjusteBCLocImoveis> (NT009 subitem 99.03).
+Dominio tpAjusteBCLocImoveis: 01,02,03,04,99. xTp apenas quando 99.
+@type function
+@author Fabio Morales Parra
+@since 26/10/2026
+@version 12.1.2510
+@param cTp, character, Tipo de ajuste da base de calculo
+@param cXTp, character, Descricao do ajuste (quando tipo 99)
+@param cVal, character, Valor do ajuste
+@return character, XML do grupo gAjusteBCLocImoveis
+/*/
+//-------------------------------------------------------------------
+Static Function TSGAjusteBCLoc(cTp, cXTp, cVal)
+    Local cStr := ""
+    Default cTp := ""
+    Default cXTp := ""
+    Default cVal := ""
+    cTp := PadL(AllTrim(cTp),2,'0')
+    cStr += '<tpAjusteBCLocImoveis>' + cTp + '</tpAjusteBCLocImoveis>'
+    If cTp == "99" .And. !Empty(cXTp)
+        cStr += '<xTpAjusteBCLocImoveis>' + SubStr(AllTrim(cXTp),1,150) + '</xTpAjusteBCLocImoveis>'
+    EndIf
+    cStr += '<vAjusteBCLocImoveis>' + AllTrim(ConvType(Val(cVal),15,2)) + '</vAjusteBCLocImoveis>'
+Return '<gAjusteBCLocImoveis>' + cStr + '</gAjusteBCLocImoveis>'
+
+// ----- via Kiro Nt 009 locação ----------------
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TSDataXml
+Converte data (string AAAAMMDD ou dd/mm/aaaa) para o formato AAAA-MM-DD exigido pelo layout.
+@type function
+@author Fabio Morales Parra
+@since 26/10/2026
+@version 12.1.2510
+@param cData, character, Data em AAAAMMDD ou dd/mm/aaaa
+@return character, Data no formato AAAA-MM-DD
+/*/
+//-------------------------------------------------------------------
+Static Function TSDataXml(cData)
+    Local cRet := ""
+    Local dAux := CToD("")
+    Default cData := ""
+    cData := AllTrim(cData)
+    Do Case
+        Case Empty(cData)
+            cRet := ""
+        Case Len(cData) == 8 .And. IsDigit(SubStr(cData,1,1))
+            cRet := SubStr(cData,1,4) + "-" + SubStr(cData,5,2) + "-" + SubStr(cData,7,2)
+        Otherwise
+            dAux := CToD(cData)
+            If !Empty(dAux)
+                cRet := DToS(dAux)
+                cRet := SubStr(cRet,1,4) + "-" + SubStr(cRet,5,2) + "-" + SubStr(cRet,7,2)
+            EndIf
+    EndCase
+Return cRet
 
 /*/{Protheus.doc} addMsgCfg
 Adiciona mensagens provenientes do configurador de tributos
@@ -5368,3 +6133,149 @@ static function addMsgCfg( oNfTciIntg, cIDTrib, cTipoNF, cMensCli, cMensFis )
 	endIf
 
 return nil
+
+/*/{Protheus.doc}  Function RTPisCofins
+	Função para buscar o campo AI0_ENTGOV (Entidades Governamentais) 
+
+	@param cCliente  	 Codigo do cliente.
+	@param cLoja    	 Codigo da loja.
+	@return cRetorno    Codigo do cadastro de clientes, utilizado para identificar se o cliente é uma entidade governamental.
+
+	@author Valter Silva/ Felipe Duarte Luna
+	@since 18.08.2026
+	@version 12.1.2510
+	@return string
+/*///-----------------------------------------------------------------------
+Static Function BuscaEntGovSC5(cCliente, cLoja)
+
+	Local cRetorno := ""
+	Local aAreaAI0 := {}
+	
+	Default cCliente := ""
+	Default cLoja := ""
+	
+	aAreaAI0 := GetArea()
+		
+	DbSelectArea("AI0")
+	AI0->(DbSetOrder(1))  
+
+	If AI0->(DbSeek(xFilial("AI0")+cCliente+cLoja))
+
+		cRetorno := AI0->AI0_ENTGOV
+	
+	EndIf
+	
+	RestArea(aAreaAI0)
+
+Return cRetorno 
+
+//-----------------------------------------------------------------------
+/*/{Protheus.doc} SigaMatNF
+Retorna o conteudo de um campo do emitente, resolvendo a origem entre a area de
+trabalho SM0 e o objeto oSigamatX.
+
+@author Valter
+@since 12/08/2026
+@version 12.1.2510
+/*/
+//-----------------------------------------------------------------------
+Static Function SigaMatNF( cCampo )
+
+Local xRet      := Nil
+
+
+Default cCampo  := ""
+
+If lSigamatU
+	Do Case
+		Case cCampo == "M0_CODMUN"
+			xRet := SM0->M0_CODMUN
+		Case cCampo == "M0_CGC"
+			xRet := SM0->M0_CGC
+		Case cCampo == "M0_ESTCOB"
+			xRet := SM0->M0_ESTCOB
+		Case cCampo == "M0_CIDCOB"
+			xRet := SM0->M0_CIDCOB
+		Case cCampo == "M0_CIDENT"
+			xRet := SM0->M0_CIDENT
+		Case cCampo == "M0_TPINSC"
+			xRet := SM0->M0_TPINSC
+		Case cCampo == "M0_INSCM"
+			xRet := SM0->M0_INSCM
+		Case cCampo == "M0_TEL"
+			xRet := SM0->M0_TEL
+	EndCase
+Else
+	Do Case
+		Case cCampo == "M0_CODMUN"
+			xRet := oSigamatX:M0_CODMUN
+		Case cCampo == "M0_CGC"
+			xRet := oSigamatX:M0_CGC
+		Case cCampo == "M0_ESTCOB"
+			xRet := oSigamatX:M0_ESTCOB
+		Case cCampo == "M0_CIDCOB"
+			xRet := oSigamatX:M0_CIDCOB
+		Case cCampo == "M0_CIDENT"
+			xRet := oSigamatX:M0_CIDENT
+		Case cCampo == "M0_TPINSC"
+			xRet := oSigamatX:M0_TPINSC
+		Case cCampo == "M0_INSCM"
+			xRet := oSigamatX:M0_INSCM
+		Case cCampo == "M0_TEL"
+			xRet := oSigamatX:M0_TEL
+	EndCase
+EndIf
+
+Return xRet
+//-----------------------------------------------------------------------
+/*/{Protheus.doc} fBuscaDocRef
+Retorna a chave da nota referenciada
+
+@author FABIO M PARRA
+@since 12/09/2026
+@version 12.1.2510
+/*/
+//-----------------------------------------------------------------------
+static function fBuscaDocRef(cDocRef)
+
+Local cQuery    := ""
+Local cAlias    := ""
+Local cDKN      := RetSqlName("DKN")
+Local cSF2      := RetSqlName("SF2")
+Local cFilDKN   := xFilial("DKN")
+Local aChave    := {}
+Local oQryDKN   := Nil as object
+
+Default cDocRef := ""
+
+    cQuery += "SELECT SF2.F2_CODNFE AS F2_CODNFE_REF "
+    cQuery += "   FROM " + cDKN + " DKN "
+    cQuery += "   LEFT JOIN " + cSF2 + " SF2 "
+    cQuery += "     ON  SF2.F2_FILIAL  = DKN.DKN_FILIAL "
+    cQuery += "     AND SF2.F2_DOC     = DKN.DKN_DOCREF "
+    cQuery += "     AND SF2.F2_SERIE   = DKN.DKN_SERREF "
+    cQuery += "     AND SF2.D_E_L_E_T_ = ' ' "
+    cQuery += "  WHERE DKN.DKN_FILIAL = ? "
+    cQuery += "    AND DKN.DKN_ORIGEM = 'MATA600' "
+    cQuery += "    AND DKN.DKN_DOC    = ? "
+    cQuery += "    AND DKN.D_E_L_E_T_ = ' ' "
+
+
+    oQryDKN := FWExecStatement():New( ChangeQuery(cQuery) )
+
+    oQryDKN:SetString(1, cFilDKN)
+    oQryDKN:SetString(2, Alltrim(cDocRef))
+
+    cAlias  := oQryDKN:OpenAlias()
+    cQuery  := oQryDKN:GetFixQuery()
+
+    While !(cAlias)->(Eof())
+        aadd(achave,(cAlias)->F2_CODNFE_REF)
+        (cAlias)->(DbSkip())
+    End
+
+    (cAlias)->(DbCloseArea())
+    FreeObj(oQryDKN)
+    oQryDKN := Nil
+
+Return aChave
